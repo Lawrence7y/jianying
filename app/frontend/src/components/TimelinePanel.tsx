@@ -1,9 +1,11 @@
-import React, { useRef, useEffect, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { useTimelineStore } from '../store/timelineStore';
 import { useUIStore } from '../store/uiStore';
+import { useProjectStore } from '../store/projectStore';
 import { useMediaPlayer } from '../hooks/useMediaPlayer';
 import { clipAtTime } from '@core/timeline-model';
 import type { Clip, MediaClip } from '@core/timeline-model';
+import type { MediaAsset } from '@core/project-model';
 
 const TRACK_HEIGHTS: Record<string, number> = {
   video: 56,
@@ -30,6 +32,31 @@ function formatRuler(secs: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function getClipLabel(clip: Clip, media: MediaAsset[]): string {
+  if (clip.type === 'subtitle') {
+    const text = 'text' in clip ? (clip as { text: string }).text : '';
+    return text.slice(0, 15);
+  }
+  const mediaClip = clip as MediaClip;
+  const source = media.find((m) => m.id === mediaClip.mediaId);
+  const prefix = source ? source.name : '未知素材';
+  const text = mediaClip.name || '';
+  const display = `${prefix} — ${text.slice(0, 15)}`;
+  return display.length > 30 ? display.slice(0, 27) + '...' : display;
+}
+
+function getClipTooltip(clip: Clip, media: MediaAsset[]): string {
+  if (clip.type === 'subtitle') {
+    const text = 'text' in clip ? (clip as { text: string }).text : '';
+    return text;
+  }
+  const mediaClip = clip as MediaClip;
+  const source = media.find((m) => m.id === mediaClip.mediaId);
+  const fileName = source ? source.name : '未知素材';
+  const timeRange = `${mediaClip.sourceIn.toFixed(1)}s - ${mediaClip.sourceOut.toFixed(1)}s`;
+  return `${fileName}\n时间: ${timeRange}\n${mediaClip.name || ''}`;
+}
+
 export default function TimelinePanel() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,7 +66,11 @@ export default function TimelinePanel() {
   const setPlayhead = useTimelineStore((s) => s.setPlayhead);
   const setZoom = useTimelineStore((s) => s.setZoom);
   const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
+  const projectFile = useProjectStore((s) => s.projectFile);
   const { seekTo } = useMediaPlayer();
+
+  const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
+  const media = projectFile?.media ?? [];
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -108,30 +139,43 @@ export default function TimelinePanel() {
       for (const clip of track.clips) {
         const cx = LABEL_WIDTH + clip.timelineIn * zoom;
         const cw = (clip.timelineOut - clip.timelineIn) * zoom;
-        const color = TRACK_COLORS[track.type] || '#999';
+        let color = TRACK_COLORS[track.type] || '#999';
 
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.8;
+        const isMediaClip = 'mediaId' in clip;
+        let isMissing = false;
+        if (isMediaClip) {
+          const mc = clip as MediaClip;
+          const asset = media.find((m) => m.id === mc.mediaId);
+          if (asset?.missing) {
+            isMissing = true;
+            color = '#E60012';
+          }
+        }
+
+        ctx.fillStyle = isMissing ? '#fef2f2' : color;
+        ctx.globalAlpha = isMissing ? 1 : 0.8;
         ctx.fillRect(cx, y + 4, cw, th - 8);
         ctx.globalAlpha = 1;
 
         ctx.strokeStyle = color;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = isMissing ? 2 : 1;
         ctx.strokeRect(cx, y + 4, cw, th - 8);
 
-        // Label for subtitle clips
+        const clipLabel = getClipLabel(clip, media);
         if (clip.type === 'subtitle') {
-          ctx.fillStyle = '#fff';
+          ctx.fillStyle = isMissing ? '#E60012' : '#fff';
           ctx.font = '10px sans-serif';
-          const text = 'text' in clip ? (clip as { text: string }).text : '';
-          ctx.fillText(text.slice(0, Math.max(1, cw / 12)), cx + 4, y + th / 2 + 4);
-        }
-
-        // Label for video/audio clips
-        if (clip.type === 'video' || clip.type === 'audio') {
-          ctx.fillStyle = '#fff';
+          ctx.fillText(clipLabel.slice(0, Math.max(1, cw / 12)), cx + 4, y + th / 2 + 4);
+        } else {
+          ctx.fillStyle = isMissing ? '#E60012' : '#fff';
           ctx.font = '9px sans-serif';
-          ctx.fillText('mediaId' in clip ? (clip as MediaClip).mediaId.slice(0, 8) : '', cx + 4, y + th / 2 + 3);
+          const maxChars = Math.max(1, Math.floor(cw / 7));
+          ctx.fillText(clipLabel.slice(0, maxChars), cx + 4, y + th / 2 + 3);
+          if (isMissing) {
+            ctx.fillStyle = '#E60012';
+            ctx.font = '8px sans-serif';
+            ctx.fillText('素材不可用', cx + 4, y + th - 4);
+          }
         }
       }
 
@@ -147,7 +191,7 @@ export default function TimelinePanel() {
     ctx.lineTo(px, height);
     ctx.stroke();
 
-  }, [timeline, playhead, zoom]);
+  }, [timeline, playhead, zoom, media]);
 
   useEffect(() => {
     draw();
@@ -179,6 +223,32 @@ export default function TimelinePanel() {
     }
   }, [zoom, setPlayhead, seekTo, setActiveMediaId]);
 
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const tl = useTimelineStore.getState().getTimeline();
+    if (!rect || !tl) {
+      setTooltip(null);
+      return;
+    }
+    const x = e.clientX - rect.left - LABEL_WIDTH;
+    if (x < 0) {
+      setTooltip(null);
+      return;
+    }
+    const time = Math.max(0, x / zoom);
+    const result = clipAtTime(tl, time);
+    if (result) {
+      const ttText = getClipTooltip(result.clip, media);
+      setTooltip({ text: ttText, x: e.clientX - rect.left, y: e.clientY - rect.top - 10 });
+    } else {
+      setTooltip(null);
+    }
+  }, [media]);
+
+  const handleMouseLeave = useCallback(() => {
+    setTooltip(null);
+  }, []);
+
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
@@ -200,14 +270,36 @@ export default function TimelinePanel() {
         ) : (
           <div
             ref={containerRef}
-            style={{ width: '100%', height: '100%', overflowX: 'auto', overflowY: 'hidden' }}
+            style={{ width: '100%', height: '100%', overflowX: 'auto', overflowY: 'hidden', position: 'relative' }}
           >
             <canvas
               ref={canvasRef}
               style={{ width: '100%', height: '100%', minWidth: '800px', cursor: 'crosshair' }}
               onClick={handleCanvasClick}
+              onMouseMove={handleMouseMove}
+              onMouseLeave={handleMouseLeave}
               onWheel={handleWheel}
             />
+            {tooltip && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: tooltip.x + 12,
+                  top: tooltip.y,
+                  background: 'rgba(0,0,0,0.85)',
+                  color: '#fff',
+                  fontSize: 11,
+                  padding: '4px 8px',
+                  borderRadius: 4,
+                  whiteSpace: 'pre-line',
+                  pointerEvents: 'none',
+                  zIndex: 100,
+                  maxWidth: 280,
+                }}
+              >
+                {tooltip.text}
+              </div>
+            )}
           </div>
         )}
       </div>
