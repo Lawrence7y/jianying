@@ -1,0 +1,216 @@
+import React, { useRef, useEffect, useCallback } from 'react';
+import { useTimelineStore } from '../store/timelineStore';
+import { useUIStore } from '../store/uiStore';
+import { useMediaPlayer } from '../hooks/useMediaPlayer';
+import { clipAtTime } from '@core/timeline-model';
+import type { Clip, MediaClip } from '@core/timeline-model';
+
+const TRACK_HEIGHTS: Record<string, number> = {
+  video: 56,
+  audio: 40,
+  subtitle: 36,
+  bgm: 40,
+  image: 40,
+};
+
+const TRACK_COLORS: Record<string, string> = {
+  video: '#e03a3a',
+  audio: '#3b82f6',
+  subtitle: '#10b981',
+  bgm: '#8b5cf6',
+  image: '#f59e0b',
+};
+
+const LABEL_WIDTH = 80;
+const RULER_HEIGHT = 24;
+
+function formatRuler(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = Math.floor(secs % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export default function TimelinePanel() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const timeline = useTimelineStore((s) => s.getTimeline());
+  const playhead = useTimelineStore((s) => s.playhead);
+  const zoom = useTimelineStore((s) => s.zoom);
+  const setPlayhead = useTimelineStore((s) => s.setPlayhead);
+  const setZoom = useTimelineStore((s) => s.setZoom);
+  const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
+  const { seekTo } = useMediaPlayer();
+
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !timeline) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const width = rect.width;
+    const height = rect.height;
+
+    ctx.clearRect(0, 0, width, height);
+
+    const trackList = timeline.tracks.filter((t) => t.visible);
+    let y = RULER_HEIGHT;
+
+    // Ruler
+    ctx.fillStyle = '#f8f9fa';
+    ctx.fillRect(LABEL_WIDTH, 0, width - LABEL_WIDTH, RULER_HEIGHT);
+    ctx.strokeStyle = '#e5e7eb';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(LABEL_WIDTH, RULER_HEIGHT);
+    ctx.lineTo(width, RULER_HEIGHT);
+    ctx.stroke();
+
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '10px sans-serif';
+    const totalSecs = Math.max(timeline.duration + 5, 30);
+    for (let t = 0; t <= totalSecs; t += 5) {
+      const x = LABEL_WIDTH + t * zoom;
+      if (x > width) break;
+      ctx.fillText(formatRuler(t), x + 2, RULER_HEIGHT - 6);
+      ctx.beginPath();
+      ctx.moveTo(x, RULER_HEIGHT - 4);
+      ctx.lineTo(x, RULER_HEIGHT);
+      ctx.stroke();
+    }
+
+    // Tracks
+    for (const track of trackList) {
+      const th = TRACK_HEIGHTS[track.type] || 40;
+
+      // Track label
+      ctx.fillStyle = '#f8f9fa';
+      ctx.fillRect(0, y, LABEL_WIDTH, th);
+      ctx.strokeStyle = '#e5e7eb';
+      ctx.strokeRect(0, y, LABEL_WIDTH, th);
+      ctx.fillStyle = '#1a1a2e';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(track.name, 8, y + th / 2 + 4);
+
+      // Track background
+      ctx.fillStyle = '#fafbfc';
+      ctx.fillRect(LABEL_WIDTH, y, width - LABEL_WIDTH, th);
+      ctx.strokeStyle = '#eee';
+      ctx.strokeRect(LABEL_WIDTH, y, width - LABEL_WIDTH, th);
+
+      // Clips on track
+      for (const clip of track.clips) {
+        const cx = LABEL_WIDTH + clip.timelineIn * zoom;
+        const cw = (clip.timelineOut - clip.timelineIn) * zoom;
+        const color = TRACK_COLORS[track.type] || '#999';
+
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.8;
+        ctx.fillRect(cx, y + 4, cw, th - 8);
+        ctx.globalAlpha = 1;
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx, y + 4, cw, th - 8);
+
+        // Label for subtitle clips
+        if (clip.type === 'subtitle') {
+          ctx.fillStyle = '#fff';
+          ctx.font = '10px sans-serif';
+          const text = 'text' in clip ? (clip as { text: string }).text : '';
+          ctx.fillText(text.slice(0, Math.max(1, cw / 12)), cx + 4, y + th / 2 + 4);
+        }
+
+        // Label for video/audio clips
+        if (clip.type === 'video' || clip.type === 'audio') {
+          ctx.fillStyle = '#fff';
+          ctx.font = '9px sans-serif';
+          ctx.fillText('mediaId' in clip ? (clip as MediaClip).mediaId.slice(0, 8) : '', cx + 4, y + th / 2 + 3);
+        }
+      }
+
+      y += th;
+    }
+
+    // Playhead line
+    const px = LABEL_WIDTH + playhead * zoom;
+    ctx.strokeStyle = '#e03a3a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, height);
+    ctx.stroke();
+
+  }, [timeline, playhead, zoom]);
+
+  useEffect(() => {
+    draw();
+  }, [draw]);
+
+  // Resize observer
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => draw());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [draw]);
+
+  const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const x = e.clientX - rect.left - LABEL_WIDTH;
+    const time = Math.max(0, x / zoom);
+    setPlayhead(time);
+    seekTo(time);
+
+    const tl = useTimelineStore.getState().getTimeline();
+    if (tl) {
+      const result = clipAtTime(tl, time);
+      if (result) {
+        setActiveMediaId(result.clip.mediaId, 'timeline');
+      }
+    }
+  }, [zoom, setPlayhead, seekTo, setActiveMediaId]);
+
+  const handleWheel = useCallback((e: React.WheelEvent) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      setZoom(zoom + (e.deltaY > 0 ? -10 : 10));
+    }
+  }, [zoom, setZoom]);
+
+  const totalClips = timeline?.tracks?.reduce((sum, t) => sum + (t.clips?.length || 0), 0) ?? 0;
+
+  return (
+    <div className="panel" id="panel-timeline">
+      <div className="panel-header">时间线</div>
+      <div className="panel-body" style={{ padding: 0, overflow: 'hidden' }}>
+        {totalClips === 0 ? (
+          <div className="timeline-placeholder">
+            <p>视频轨 | 音频轨 | 字幕轨 | BGM 轨</p>
+            <p className="panel-placeholder" style={{ marginTop: 8 }}>导入素材并创建片段后将在此显示</p>
+          </div>
+        ) : (
+          <div
+            ref={containerRef}
+            style={{ width: '100%', height: '100%', overflowX: 'auto', overflowY: 'hidden' }}
+          >
+            <canvas
+              ref={canvasRef}
+              style={{ width: '100%', height: '100%', minWidth: '800px', cursor: 'crosshair' }}
+              onClick={handleCanvasClick}
+              onWheel={handleWheel}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -17,6 +17,10 @@ interface UIState {
   // V0.7: multi-media selection source of truth
   selectedSegments: SelectedSegment[];
 
+  // V0.7: current "active" media for "current media" filter
+  activeMediaId: string | null;
+  activeMediaSource: 'user' | 'timeline' | 'preview' | null;
+
   setCurrentView: (view: UIState['currentView']) => void;
   setSettingsTab: (tab: SettingsTabKey) => void;
   toggleSettings: () => void;
@@ -34,6 +38,8 @@ interface UIState {
   removeSelectedSegment: (seg: SelectedSegment) => void;
   toggleSelectedSegment: (seg: SelectedSegment) => void;
   clearSelectedSegments: () => void;
+
+  setActiveMediaId: (id: string | null, source: 'user' | 'timeline' | 'preview') => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -43,6 +49,8 @@ export const useUIStore = create<UIState>((set) => ({
   showExport: false,
   selectedTranscriptIds: [],
   selectedSegments: [],
+  activeMediaId: null,
+  activeMediaSource: null,
   exportJobId: null,
   exportStatus: '',
   exportProgress: 0,
@@ -126,4 +134,10 @@ export const useUIStore = create<UIState>((set) => ({
   }),
 
   clearSelectedSegments: () => set({ selectedSegments: [], selectedTranscriptIds: [] }),
+
+  setActiveMediaId: (id, source) => set((s) => {
+    if (s.activeMediaSource === 'user' && source !== 'user') return {};
+    if (s.activeMediaSource === 'timeline' && source === 'preview') return {};
+    return { activeMediaId: id, activeMediaSource: source };
+  }),
 }));

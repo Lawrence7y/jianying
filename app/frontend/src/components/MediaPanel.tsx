@@ -1,0 +1,123 @@
+import React, { useState } from 'react';
+import { useTaskStore } from '../store/taskStore';
+import { useProjectStore } from '../store/projectStore';
+import { useUIStore } from '../store/uiStore';
+import type { MediaAsset } from '@core/project-model';
+import { getMediaInfo } from '../services/backendClient';
+
+export default function MediaPanel() {
+  const projectFile = useProjectStore((s) => s.projectFile);
+  const addMedia = useProjectStore((s) => s.addMedia);
+  const activeMediaId = useUIStore((s) => s.activeMediaId);
+  const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
+  const [importing, setImporting] = useState(false);
+
+  const media = projectFile?.media ?? [];
+
+  const handleImport = async () => {
+    const api = window.electronAPI;
+    if (!api) return;
+    const { createTask, markRunning, markSuccess, markFailed, updateProgress } = useTaskStore.getState();
+    const task = createTask('import_media');
+    markRunning(task.id);
+    setImporting(true);
+    try {
+      const files = await api.importMedia();
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const info = await getMediaInfo(f.filePath);
+        const ext = f.filePath.split('.').pop()?.toLowerCase() ?? '';
+        const type: MediaAsset['type'] =
+          ['mp4','mov','avi','mkv','webm'].includes(ext) ? 'video'
+          : ['mp3','wav','aac','flac','ogg'].includes(ext) ? 'audio' : 'image';
+
+        const originalPath = f.filePath;
+        const projectRoot = useProjectStore.getState().projectFile?.project.rootPath ?? '';
+        const relativePath = originalPath.startsWith(projectRoot)
+          ? originalPath.substring(projectRoot.length + 1)
+          : undefined;
+
+        const asset: MediaAsset = {
+          id: `media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          type, name: f.name, path: originalPath, originalPath, relativePath,
+          fingerprint: `${f.filePath}_${f.size}`,
+          duration: info.duration, width: info.width, height: info.height, fps: info.fps,
+          sampleRate: info.sampleRate, channels: info.channels,
+          format: info.format, codec: info.codec, sizeBytes: info.sizeBytes,
+          importedAt: new Date().toISOString(),
+        };
+        addMedia(asset);
+        updateProgress(task.id, Math.round(((i + 1) / files.length) * 100));
+      }
+      await useProjectStore.getState().saveProject();
+      markSuccess(task.id, `导入 ${files.length} 个素材`);
+    } catch (e: any) {
+      markFailed(task.id, e.message || '导入失败');
+    }
+    setImporting(false);
+  };
+
+  return (
+    <div className="panel" id="panel-media">
+      <div className="panel-header">素材</div>
+      <div className="panel-body">
+        <button className="btn btn-primary" onClick={handleImport} disabled={importing}>
+          {importing ? '导入中...' : '导入素材'}
+        </button>
+        <div className="media-list">
+          {media.map((m) => (
+            <div
+              key={m.id}
+              className={`media-card${activeMediaId === m.id ? ' active' : ''}`}
+              onClick={() => setActiveMediaId(m.id, 'user')}
+            >
+              <div className="media-card-type">{m.type === 'video' ? '🎬' : m.type === 'audio' ? '🎵' : '🖼'}</div>
+              <div className="media-card-info">
+                <div className="media-card-name">{m.name}
+                {m.missing && (
+                  <span style={{ color: '#e03a3a', fontSize: 11, marginLeft: 8 }}>🔴 素材丢失</span>
+                )}
+                </div>
+                <div className="media-card-meta">
+                  {m.duration ? `${m.duration.toFixed(1)}s` : ''}
+                  {m.width ? ` ${m.width}x${m.height}` : ''}
+                </div>
+                {m.missing && (
+                  <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={async () => {
+                    const api = window.electronAPI;
+                    if (!api) return;
+                    const store = useProjectStore.getState();
+                    const files = await api.importMedia();
+                    if (!files || files.length === 0) return;
+                    const newPath = files[0].filePath;
+                    const projectRoot = store.projectFile?.project.rootPath ?? '';
+                    const info = await getMediaInfo(newPath);
+                    const ext = newPath.split('.').pop()?.toLowerCase() ?? '';
+                    const type: MediaAsset['type'] =
+                      ['mp4','mov','avi','mkv','webm'].includes(ext) ? 'video'
+                      : ['mp3','wav','aac','flac','ogg'].includes(ext) ? 'audio' : 'image';
+                    const asset = store.projectFile?.media.find((a) => a.id === m.id);
+                    if (!asset) return;
+                    asset.originalPath = newPath;
+                    asset.path = newPath;
+                    asset.relativePath = newPath.startsWith(projectRoot) ? newPath.substring(projectRoot.length + 1) : undefined;
+                    asset.missing = false;
+                    asset.duration = info.duration;
+                    asset.width = info.width;
+                    asset.height = info.height;
+                    asset.fps = info.fps;
+                    asset.format = info.format;
+                    asset.codec = info.codec;
+                    asset.sizeBytes = info.sizeBytes;
+                    await store.saveProject();
+                    useProjectStore.setState({ projectFile: { ...store.projectFile! } });
+                  }}>重新定位</button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
