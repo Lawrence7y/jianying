@@ -72,3 +72,22 @@ def _fallback_info(file_path: str) -> dict:
         "codec": None,
         "sizeBytes": os.path.getsize(file_path) if os.path.exists(file_path) else 0,
     }
+
+
+def extract_thumbnail(file_path: str, time_sec: float = 0, width: int = 160, height: int = 90) -> Optional[bytes]:
+    """Extract a single frame thumbnail from video using FFmpeg."""
+    if not os.path.exists(file_path):
+        return None
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-ss", str(time_sec), "-i", file_path,
+            "-vframes", "1", "-q:v", "2",
+            "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",
+            "-f", "image2", "-"
+        ]
+        result = subprocess.run(cmd, capture_output=True, timeout=30)
+        if result.returncode == 0 and len(result.stdout) > 0:
+            return result.stdout
+        return None
+    except Exception:
+        return None

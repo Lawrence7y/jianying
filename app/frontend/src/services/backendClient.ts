@@ -180,3 +180,14 @@ export async function getExportStatus(jobId: string): Promise<BackendExportJobSt
   if (!res.ok) throw new Error(`Export status failed: ${res.statusText}`);
   return res.json();
 }
+
+export async function getThumbnail(filePath: string, time?: number, width?: number, height?: number): Promise<string | null> {
+  const res = await fetch(`${BASE_URL}/api/media/thumbnail`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: filePath, time: time ?? 0, width: width ?? 160, height: height ?? 90 }),
+  });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}

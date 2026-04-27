@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from typing import Optional
 import uvicorn
 
-from services.media_info_service import get_media_info
+from services.media_info_service import get_media_info, extract_thumbnail
 from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
 from services.ffmpeg_service import create_export_job, run_export, get_job_status
 
@@ -42,6 +42,13 @@ class TranscribeLocalRequest(BaseModel):
 
 class ExportStartRequest(BaseModel):
     plan: dict
+
+
+class ThumbnailRequest(BaseModel):
+    path: str
+    time: Optional[float] = 0.0
+    width: Optional[int] = 160
+    height: Optional[int] = 90
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -82,6 +89,16 @@ def transcribe_local_endpoint(req: TranscribeLocalRequest):
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=500, content=result)
     return result
+
+
+@app.post("/api/media/thumbnail")
+def thumbnail(req: ThumbnailRequest):
+    data = extract_thumbnail(req.path, req.time, req.width, req.height)
+    if data is None:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=404, content={"error": "Thumbnail extraction failed"})
+    from fastapi.responses import Response
+    return Response(content=data, media_type="image/jpeg")
 
 
 if __name__ == "__main__":
