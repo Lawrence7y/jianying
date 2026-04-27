@@ -900,14 +900,109 @@ export default function TimelinePanel() {
           </div>
         )}
         {totalClips === 0 ? (
-          <div className="timeline-placeholder">
+          <div className="timeline-placeholder" style={{ position: 'relative' }}>
             <p>视频轨 | 音频轨 | 字幕轨 | BGM 轨</p>
-            <p className="panel-placeholder" style={{ marginTop: 8 }}>导入素材并创建片段后将在此显示</p>
+            <p className="panel-placeholder" style={{ marginTop: 8 }}>拖拽素材到此处或点击"加到视频轨"按钮</p>
+            <div
+              ref={containerRef}
+              style={{ position: 'absolute', inset: 0, opacity: 0 }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const raw = e.dataTransfer.getData('application/aiedit-media');
+                if (!raw || !timeline) return;
+                try {
+                  const data = JSON.parse(raw) as { mediaId: string; type: string; sourceIn: number; sourceOut: number; name: string };
+                  const clipType = data.type === 'audio' ? 'audio' : data.type === 'image' ? 'image' : 'video';
+                  const tl = useProjectStore.getState().getTimeline();
+                  if (!tl) return;
+                  const result = createClip(tl, {
+                    trackId: clipType === 'audio' ? 'track_audio_main' : 'track_video_main',
+                    mediaId: data.mediaId,
+                    type: clipType,
+                    sourceIn: data.sourceIn,
+                    sourceOut: Math.max(0.1, data.sourceOut),
+                    timelineIn: 0,
+                  });
+                  useProjectStore.getState().applyPatch(result.patch);
+                  useProjectStore.getState().saveProject();
+                } catch {
+                  // ignore
+                }
+              }}
+            />
           </div>
         ) : (
           <div
             ref={containerRef}
             style={{ width: '100%', flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', position: 'relative' }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const raw = e.dataTransfer.getData('application/aiedit-media');
+              if (!raw || !timeline) return;
+              try {
+                const data = JSON.parse(raw) as { mediaId: string; type: string; sourceIn: number; sourceOut: number; name: string };
+                const container = containerRef.current;
+                if (!container) return;
+                const rect = container.getBoundingClientRect();
+                const dropX = e.clientX - rect.left - LABEL_WIDTH + container.scrollLeft;
+                const dropY = e.clientY - rect.top - RULER_HEIGHT;
+                let time = Math.max(0, dropX / zoom);
+
+                if (snapEnabled) {
+                  const threshold = 0.3;
+                  const candidates = new Set<number>([0]);
+                  for (const tr of timeline.tracks) {
+                    for (const c of tr.clips) {
+                      candidates.add(c.timelineIn);
+                      candidates.add(c.timelineOut);
+                    }
+                  }
+                  for (const t of candidates) {
+                    if (Math.abs(time - t) < threshold) { time = t; break; }
+                  }
+                }
+
+                const heightScale = getTrackHeightScale(defaultTrackHeight);
+                const th = (tp: string) => (BASE_TRACK_HEIGHTS[tp] || 40) * heightScale;
+                let trackId = 'track_video_main';
+                let y = 0;
+                for (const t of timeline.tracks.filter(tv => tv.visible)) {
+                  if (dropY >= y && dropY < y + th(t.type)) {
+                    trackId = t.id;
+                    break;
+                  }
+                  y += th(t.type);
+                }
+
+                const clipType = data.type === 'audio' ? 'audio' : data.type === 'image' ? 'image' : 'video';
+                if (trackId.includes('audio') && clipType !== 'audio') trackId = 'track_audio_main';
+                if (trackId.includes('subtitle')) trackId = 'track_video_main';
+                if (trackId.includes('bgm') && clipType === 'video') trackId = 'track_video_main';
+
+                const tl = useProjectStore.getState().getTimeline();
+                if (!tl) return;
+                const result = createClip(tl, {
+                  trackId,
+                  mediaId: data.mediaId,
+                  type: clipType,
+                  sourceIn: data.sourceIn,
+                  sourceOut: Math.max(0.1, data.sourceOut),
+                  timelineIn: time,
+                });
+                useProjectStore.getState().applyPatch(result.patch);
+                useProjectStore.getState().saveProject();
+              } catch {
+                // ignore parse errors
+              }
+            }}
           >
             <canvas
               ref={canvasRef}
@@ -918,70 +1013,6 @@ export default function TimelinePanel() {
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseLeave}
               onWheel={handleWheel}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'copy';
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                const raw = e.dataTransfer.getData('application/aiedit-media');
-                if (!raw) return;
-                try {
-                  const data = JSON.parse(raw) as { mediaId: string; type: string; sourceIn: number; sourceOut: number; name: string };
-                  const rect = canvasRef.current?.getBoundingClientRect();
-                  if (!rect || !timeline) return;
-                  const dropX = e.clientX - rect.left - LABEL_WIDTH;
-                  const dropY = e.clientY - rect.top - RULER_HEIGHT;
-                  let time = Math.max(0, dropX / zoom);
-
-                  // Snap on drop
-                  if (snapEnabled) {
-                    const threshold = 0.3;
-                    const candidates = new Set<number>([0]);
-                    for (const tr of timeline.tracks) {
-                      for (const c of tr.clips) {
-                        candidates.add(c.timelineIn);
-                        candidates.add(c.timelineOut);
-                      }
-                    }
-                    for (const t of candidates) {
-                      if (Math.abs(time - t) < threshold) { time = t; break; }
-                    }
-                  }
-
-                  const heightScale = getTrackHeightScale(defaultTrackHeight);
-                  const th = (tp: string) => (BASE_TRACK_HEIGHTS[tp] || 40) * heightScale;
-                  let trackId = 'track_video_main';
-                  let y = 0;
-                  for (const t of timeline.tracks.filter(tv => tv.visible)) {
-                    if (dropY >= y && dropY < y + th(t.type)) {
-                      trackId = t.id;
-                      break;
-                    }
-                    y += th(t.type);
-                  }
-
-                  const clipType = data.type === 'audio' ? 'audio' : data.type === 'image' ? 'image' : 'video';
-                  if (trackId.includes('audio') && clipType !== 'audio') trackId = 'track_audio_main';
-                  if (trackId.includes('subtitle')) trackId = 'track_video_main';
-                  if (trackId.includes('bgm') && clipType === 'video') trackId = 'track_video_main';
-
-                  const tl = useProjectStore.getState().getTimeline();
-                  if (!tl) return;
-                  const result = createClip(tl, {
-                    trackId,
-                    mediaId: data.mediaId,
-                    type: clipType,
-                    sourceIn: data.sourceIn,
-                    sourceOut: Math.max(0.1, data.sourceOut),
-                    timelineIn: time,
-                  });
-                  useProjectStore.getState().applyPatch(result.patch);
-                  useProjectStore.getState().saveProject();
-                } catch {
-                  // ignore parse errors
-                }
-              }}
             />
             {tooltip && (
               <div
