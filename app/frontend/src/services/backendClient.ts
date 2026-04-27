@@ -140,6 +140,9 @@ export async function transcribeAudio(
       throw new Error(err.error || `Local Whisper failed: ${res.statusText}`);
     }
     const data = await res.json();
+    if (data.error) {
+      throw new Error(data.error);
+    }
     return { ...data, source: 'real' };
   }
 

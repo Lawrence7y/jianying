@@ -87,7 +87,7 @@ def transcribe_local_endpoint(req: TranscribeLocalRequest):
     result = transcribe_local(req.audioPath, req.pythonPath, req.modelSize, req.language)
     if "error" in result:
         from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=500, content=result)
+        return JSONResponse(status_code=200, content=result)
     return result
 
 
