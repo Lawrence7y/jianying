@@ -155,6 +155,7 @@ export default function TimelinePanel() {
 
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
+  const isDraggingPlayhead = useRef(false);
 
   const media = projectFile?.media ?? [];
   const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
@@ -553,6 +554,19 @@ export default function TimelinePanel() {
   }, [handleDeleteSelected, handleSplitSelected]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    // Check if click is on the playhead line for drag-to-seek
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) {
+      const mouseX = e.clientX - rect.left;
+      const px = LABEL_WIDTH + playhead * zoom;
+      if (Math.abs(mouseX - px) <= 8) {
+        isDraggingPlayhead.current = true;
+        suppressNextClickRef.current = true;
+        if (canvasRef.current) canvasRef.current.style.cursor = 'col-resize';
+        return;
+      }
+    }
+
     const hit = findClipAtMouse(e.clientX, e.clientY);
     suppressNextClickRef.current = false;
     if (!hit) {
@@ -603,6 +617,14 @@ export default function TimelinePanel() {
     const tl = useTimelineStore.getState().getTimeline();
     if (!rect || !tl) {
       setTooltip(null);
+      return;
+    }
+
+    // Playhead drag
+    if (isDraggingPlayhead.current) {
+      const mouseX = Math.max(0, e.clientX - rect.left - LABEL_WIDTH);
+      const time = Math.max(0, mouseX / zoom);
+      useTimelineStore.getState().setPlayhead(time);
       return;
     }
 
@@ -665,6 +687,12 @@ export default function TimelinePanel() {
   }, [interaction, zoom, media, findClipAtMouse, snapEnabled, playhead]);
 
   const handleMouseUp = useCallback(() => {
+    // Stop playhead drag
+    if (isDraggingPlayhead.current) {
+      isDraggingPlayhead.current = false;
+      if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
+      return;
+    }
     if (!interaction) return;
     const tl = useProjectStore.getState().getTimeline();
     const changed =
@@ -714,6 +742,10 @@ export default function TimelinePanel() {
 
   const handleMouseLeave = useCallback(() => {
     setTooltip(null);
+    if (isDraggingPlayhead.current) {
+      isDraggingPlayhead.current = false;
+      if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
+    }
     if (interaction) {
       setInteraction(null);
       if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';

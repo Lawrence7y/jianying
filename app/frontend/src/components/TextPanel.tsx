@@ -249,87 +249,14 @@ export default function TextPanel() {
       <div className="panel-header">
         <div className="panel-header-main">
           <span className="panel-title">文本区</span>
-          <span className="panel-subtitle">自动转写（双击句子跳转时间线）</span>
+          <span className="panel-subtitle">文本编辑区</span>
         </div>
       </div>
       <div className="panel-body" style={allSegments.length > 0 ? { alignItems: 'stretch', justifyContent: 'flex-start' } : undefined}>
         {allSegments.length === 0 ? (
-          <>
-            <p className="panel-placeholder">
-              导入视频后，点击下方按钮进行语音转写。<br />转写完成后可选中文字生成视频片段。
-            </p>
-            <button
-              className="btn btn-primary"
-              onClick={handleTranscribe}
-              disabled={transcribing || media.length === 0}
-              style={{ marginTop: 8 }}
-            >
-              {transcribing ? '转写中...' : '开始转写'}
-            </button>
-            {transcribing && (
-              <button className="btn" onClick={() => {
-                const tasks = useTaskStore.getState().getAllTasks();
-                const runningTask = tasks.find((t) => t.type === 'transcribe' && t.status === 'running');
-                if (runningTask) useTaskStore.getState().cancelTask(runningTask.id);
-                setTranscribing(false);
-              }} style={{ marginLeft: 8, marginTop: 8 }}>取消</button>
-            )}
-          {(media.length > 0 && allSegments.length === 0) && (() => {
-            const existingTasks = useTaskStore.getState().getAllTasks();
-            const failedTask = existingTasks.find(
-              (t) => t.type === 'transcribe' && t.status === 'failed' && t.context?.mediaId === media[0]?.id,
-            );
-            if (!failedTask) return null;
-            return (
-              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexDirection: 'column', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button className="btn" onClick={() => {
-                    const retryTask = useTaskStore.getState().retryTask;
-                    retryTask(failedTask.id);
-                    handleTranscribe();
-                  }}>重试转写</button>
-                  <button className="btn" onClick={async () => {
-                    const videoMedia = media[0];
-                    if (!videoMedia) return;
-                    const { createTask, markRunning, markSuccess, markFailed } = useTaskStore.getState();
-                    const task = createTask('transcribe', { mediaId: videoMedia.id });
-                    markRunning(task.id);
-                    try {
-                      const result = await transcribeAudio(videoMedia.path, {
-                        whisperServiceUrl: '',
-                        sourceDuration: videoMedia.duration,
-                        sourcePath: videoMedia.path,
-                      });
-                      const doc: TranscriptDocument = {
-                        id: `transcript_${Date.now().toString(36)}`,
-                        mediaId: videoMedia.id,
-                        language: 'zh',
-                        model: 'mock',
-                        status: 'done',
-                        segments: result.segments.map((seg: any) => ({
-                          id: seg.id, start: seg.start, end: seg.end, text: seg.text,
-                          words: seg.words?.map((w: any) => ({ id: w.id, start: w.start, end: w.end, text: w.text, confidence: w.confidence })),
-                        })),
-                        createdAt: new Date().toISOString(),
-                        updatedAt: new Date().toISOString(),
-                      };
-                      addTranscript(doc);
-                      await saveProject();
-                      markSuccess(task.id, '使用演示数据完成');
-                      const t = useTaskStore.getState().getTask(task.id);
-                      if (t) { t.source = 'mock'; useProjectStore.getState().upsertTask(t); useProjectStore.getState().markTaskDirty(); }
-                    } catch (err: any) {
-                      markFailed(task.id, err.message || 'mock 转写失败');
-                    }
-                  }}>使用演示数据</button>
-                </div>
-                {failedTask.error && (
-                  <div style={{ fontSize: 11, color: '#e03a3a' }}>{failedTask.error}</div>
-                )}
-              </div>
-            );
-          })()}
-          </>
+          <p className="panel-placeholder">
+            从素材区拖拽视频/音频/图片到时间线或点击按钮添加。<br />导入素材后在此处可查看和管理片段文本。
+          </p>
         ) : (
           <>
             <div className="transcript-filter-bar">
