@@ -111,8 +111,13 @@ export default function MediaPanel() {
         try {
           info = await getMediaInfo(f.filePath);
         } catch {
-          // getMediaInfo failed (no backend / no ffprobe) — use fallback with size only
-          skipped++;
+          // getMediaInfo via backend failed — try Electron main's native ffprobe
+          try {
+            const native = await api.getMediaInfo(f.filePath);
+            if (native?.duration) info = { ...native };
+          } catch {
+            skipped++;
+          }
         }
         const ext = f.filePath.split('.').pop()?.toLowerCase() ?? '';
         const type: MediaAsset['type'] =

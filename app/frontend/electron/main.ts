@@ -133,6 +133,42 @@ ipcMain.handle('project:exists', async (_event, filePath: string) => {
   return fs.existsSync(filePath);
 });
 
+// ─── Native media info via ffprobe ────────────────────────────────────
+
+ipcMain.handle('media:getInfo', async (_event, filePath: string) => {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const result = require('child_process').spawnSync('ffprobe', [
+      '-v', 'quiet', '-print_format', 'json',
+      '-show_format', '-show_streams', filePath,
+    ], { timeout: 30000, encoding: 'utf-8' });
+    if (result.status !== 0 || !result.stdout) return null;
+    const data = JSON.parse(result.stdout);
+    const fmt = data.format || {};
+    const streams = data.streams || [];
+    const videoStream = streams.find((s: any) => s.codec_type === 'video');
+    const audioStream = streams.find((s: any) => s.codec_type === 'audio');
+    let fps: number | null = null;
+    if (videoStream?.r_frame_rate) {
+      const [num, den] = videoStream.r_frame_rate.split('/');
+      if (den && +den > 0) fps = Math.round(+num / +den * 100) / 100;
+    }
+    return {
+      duration: parseFloat(fmt.duration) || null,
+      width: videoStream?.width || null,
+      height: videoStream?.height || null,
+      fps,
+      sampleRate: audioStream?.sample_rate || null,
+      channels: audioStream?.channels || null,
+      format: path.extname(filePath).replace('.', ''),
+      codec: videoStream?.codec_name || null,
+      sizeBytes: fs.statSync(filePath).size,
+    };
+  } catch {
+    return null;
+  }
+});
+
 ipcMain.handle('dialog:importMedia', async () => {
   const result = await dialog.showOpenDialog({
     title: '导入素材',

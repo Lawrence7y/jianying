@@ -38,6 +38,7 @@ export interface ElectronAPI {
   getApiKeyStatus: () => Promise<{ hasApiKey: boolean; apiKeyMasked: string }>;
   openUserGuide: () => Promise<{ ok: boolean; path?: string; error?: string }>;
   getAppVersion: () => Promise<string>;
+  getMediaInfo: (filePath: string) => Promise<any>;
 }
 
 const api: ElectronAPI = {
@@ -75,6 +76,7 @@ const api: ElectronAPI = {
   getApiKeyStatus: () => ipcRenderer.invoke('settings:getApiKeyStatus'),
   openUserGuide: () => ipcRenderer.invoke('help:openUserGuide'),
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
+  getMediaInfo: (filePath: string) => ipcRenderer.invoke('media:getInfo', filePath),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);
