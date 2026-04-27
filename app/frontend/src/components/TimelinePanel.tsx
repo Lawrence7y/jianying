@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { useTimelineStore } from '../store/timelineStore';
 import { useUIStore } from '../store/uiStore';
 import { useProjectStore } from '../store/projectStore';
+import { useSettingsStore } from '../store/settingsStore';
 import { getThumbnail } from '../services/backendClient';
 import { clipAtTime, moveClip } from '@core/timeline-model';
 import type { Clip, MediaClip } from '@core/timeline-model';
@@ -89,9 +90,31 @@ export default function TimelinePanel() {
   const [drag, setDrag] = useState<DragState | null>(null);
   const media = projectFile?.media ?? [];
 
-  // Thumbnail cache
+  // Thumbnail cache (memory + localStorage base64 persistence)
   const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const [thumbnailVersion, setThumbnailVersion] = useState(0);
+
+  const THUMB_CACHE_KEY = 'aiedit_thumbnail_cache_v1';
+  const THUMB_CACHE_MAX = 50; // max entries to keep in localStorage
+
+  // Load persisted thumbnails from localStorage on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(THUMB_CACHE_KEY);
+      if (!raw) return;
+      const entries: Array<{ mediaId: string; base64: string }> = JSON.parse(raw);
+      for (const e of entries.slice(-THUMB_CACHE_MAX)) {
+        const img = new Image();
+        img.onload = () => {
+          thumbnailCache.current.set(e.mediaId, img);
+          setThumbnailVersion((v) => v + 1);
+        };
+        img.src = e.base64;
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }, []);
 
   // Preload thumbnails for video clips
   useEffect(() => {
@@ -110,6 +133,8 @@ export default function TimelinePanel() {
     }
 
     let cancelled = false;
+    const newEntries: Array<{ mediaId: string; base64: string }> = [];
+
     for (const item of toLoad) {
       getThumbnail(item.path, item.sourceIn, 120, 68).then((url) => {
         if (cancelled || !url) return;
@@ -118,6 +143,28 @@ export default function TimelinePanel() {
           if (cancelled) return;
           thumbnailCache.current.set(item.mediaId, img);
           setThumbnailVersion((v) => v + 1);
+          // Persist base64 to localStorage (limit to recent 50)
+          try {
+            fetch(url)
+              .then((r) => r.blob())
+              .then((blob) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                  const base64 = reader.result as string;
+                  newEntries.push({ mediaId: item.mediaId, base64 });
+                  if (newEntries.length >= toLoad.length) {
+                    const existingRaw = localStorage.getItem(THUMB_CACHE_KEY);
+                    const existing: Array<{ mediaId: string; base64: string }> = existingRaw ? JSON.parse(existingRaw) : [];
+                    const merged = [...existing, ...newEntries].slice(-THUMB_CACHE_MAX);
+                    localStorage.setItem(THUMB_CACHE_KEY, JSON.stringify(merged));
+                  }
+                };
+                reader.readAsDataURL(blob);
+              })
+              .catch(() => {});
+          } catch {
+            // ignore persistence errors
+          }
         };
         img.src = url;
       }).catch(() => {});
@@ -415,12 +462,18 @@ export default function TimelinePanel() {
     }
   }, [zoom, requestSeek, setActiveMediaId, drag]);
 
+  const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
+    const mode = wheelZoomMode || 'ctrl';
+    const shouldZoom =
+      mode === 'always' ||
+      (mode === 'ctrl' && (e.ctrlKey || e.metaKey)) ||
+      (mode === 'shift' && e.shiftKey);
+    if (shouldZoom) {
       setZoom(zoom + (e.deltaY > 0 ? -10 : 10));
     }
-  }, [zoom, setZoom]);
+  }, [zoom, setZoom, wheelZoomMode]);
 
   const totalClips = timeline?.tracks?.reduce((sum, t) => sum + (t.clips?.length || 0), 0) ?? 0;
 

@@ -1,5 +1,6 @@
 import { useTaskStore } from '../store/taskStore';
 import { useProjectStore } from '../store/projectStore';
+import { useSettingsStore } from '../store/settingsStore';
 import { startExport, getExportStatus } from './backendClient';
 import type { Timeline, MediaClip } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
@@ -8,6 +9,8 @@ interface ExportOptions {
   format?: string;
   codec?: 'h264' | 'h265' | 'copy';
   outputPath?: string;
+  fps?: number;
+  bitrate?: string;
 }
 
 interface FFmpegExportSegment {
@@ -20,6 +23,7 @@ interface FFmpegExportPlan {
   outputFormat: string; outputPath: string; codec: string;
   hasAudio: boolean; audioSegments: FFmpegExportSegment[];
   multiMedia?: boolean;
+  bitrate?: string;
 }
 
 function getUniqueMediaIds(clips: MediaClip[]): number {
@@ -68,12 +72,14 @@ function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath: string
 
   return {
     segments: isAudioOnly ? audioSegments : segments,
-    width: timeline.width, height: timeline.height, fps: timeline.fps,
+    width: timeline.width, height: timeline.height,
+    fps: options?.fps ?? timeline.fps,
     outputFormat: options?.format ?? 'mp4', outputPath,
     codec: options?.codec ?? 'h264',
     hasAudio: audioSegments.length > 0,
     audioSegments: isAudioOnly ? audioSegments : audioSegments,
     multiMedia,
+    bitrate: options?.bitrate,
   };
 }
 
@@ -87,7 +93,19 @@ export async function exportVideo(options?: ExportOptions): Promise<string | nul
 
   const format = options?.format ?? 'mp4';
   const outputPath = options?.outputPath ?? `${pf.settingsSnapshot.export.outputPath}/output.${format}`;
-  const plan = compilePlan(pf.timeline, pf.media, outputPath, { ...options, format, codec: (options?.codec as any) ?? 'h264' });
+
+  // Read export settings from settingsStore
+  const exportSettings = useSettingsStore.getState().exportSettings;
+  const fpsOverride = exportSettings.frameRate ? parseInt(exportSettings.frameRate, 10) : undefined;
+  const bitrateOverride = exportSettings.videoBitrate || undefined;
+
+  const plan = compilePlan(pf.timeline, pf.media, outputPath, {
+    ...options,
+    format,
+    codec: (options?.codec as any) ?? 'h264',
+    fps: fpsOverride,
+    bitrate: bitrateOverride,
+  });
 
   if (plan.multiMedia) {
     const uniqueCount = getUniqueMediaIds(getTimelineMediaClips(pf.timeline));

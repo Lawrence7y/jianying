@@ -167,6 +167,7 @@ def run_export(job_id: str, plan: dict):
             else:
                 # For video, re-encode after concat to ensure valid output container
                 codec = codec_map.get(plan.get("codec"), "libx264")
+                bitrate = plan.get("bitrate")
                 concat_cmd = [
                     "ffmpeg", "-y",
                     "-f", "concat", "-safe", "0", "-i", concat_path,
@@ -174,8 +175,10 @@ def run_export(job_id: str, plan: dict):
                     "-preset", "fast",
                     "-c:a", "aac", "-b:a", "192k",
                     "-r", str(plan.get("fps", 30)),
-                    output_path,
                 ]
+                if bitrate:
+                    concat_cmd.extend(["-b:v", bitrate])
+                concat_cmd.append(output_path)
             job.command = " ".join(concat_cmd)
             result = subprocess.run(concat_cmd, capture_output=True, text=True, timeout=600)
 
