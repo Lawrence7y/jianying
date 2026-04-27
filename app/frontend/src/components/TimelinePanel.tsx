@@ -260,7 +260,12 @@ export default function TimelinePanel() {
 
   return (
     <div className="panel" id="panel-timeline">
-      <div className="panel-header">时间线</div>
+      <div className="panel-header">
+        <div className="panel-header-main">
+          <span className="panel-title">时间线区</span>
+          <span className="panel-subtitle">Video | Audio | Subtitle Tracks</span>
+        </div>
+      </div>
       <div className="panel-body" style={{ padding: 0, overflow: 'hidden' }}>
         {totalClips === 0 ? (
           <div className="timeline-placeholder">

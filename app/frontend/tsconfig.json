@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": ".",
+    "paths": {
+      "@core/*": ["../core/*"],
+      "@ffmpeg-exporter": ["../exporters/ffmpeg-exporter"],
+      "@ffmpeg-exporter/*": ["../exporters/ffmpeg-exporter/*"]
+    }
+  },
+  "include": ["src", "electron"],
+  "references": [
+    { "path": "../core" }
+  ]
+}

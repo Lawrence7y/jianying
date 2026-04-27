@@ -1,0 +1,289 @@
+import type {
+  Seconds,
+  Timeline,
+  Track,
+  Clip,
+  MediaClip,
+  SubtitleClip,
+  CreateClipInput,
+  TrimClipInput,
+  SplitClipInput,
+  MoveClipInput,
+  DeleteClipInput,
+  TimelinePatch,
+} from './types';
+
+let clipCounter = 0;
+let patchCounter = 0;
+
+function nextClipId(): string {
+  clipCounter += 1;
+  return `clip_${String(clipCounter).padStart(3, '0')}`;
+}
+
+function nextPatchId(): string {
+  patchCounter += 1;
+  return `patch_${String(patchCounter).padStart(3, '0')}`;
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────
+
+function cloneTimeline(timeline: Timeline): Timeline {
+  return JSON.parse(JSON.stringify(timeline));
+}
+
+function findTrack(timeline: Timeline, trackId: string): Track | undefined {
+  return timeline.tracks.find((t) => t.id === trackId);
+}
+
+function findClip(timeline: Timeline, clipId: string): { track: Track; clip: Clip } | undefined {
+  for (const track of timeline.tracks) {
+    const clip = track.clips.find((c) => c.id === clipId);
+    if (clip) return { track, clip };
+  }
+  return undefined;
+}
+
+function recalcDuration(timeline: Timeline): void {
+  let maxOut = 0;
+  for (const track of timeline.tracks) {
+    for (const clip of track.clips) {
+      if (clip.timelineOut > maxOut) maxOut = clip.timelineOut;
+    }
+  }
+  timeline.duration = maxOut;
+}
+
+// ─── createClip ─────────────────────────────────────────────────────
+
+export function createClip(timeline: Timeline, input: CreateClipInput): { timeline: Timeline; patch: TimelinePatch; clip: Clip } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const track = findTrack(timeline2, input.trackId);
+  if (!track) throw new Error(`Track not found: ${input.trackId}`);
+
+  const id = nextClipId();
+  const baseOverride = { id, trackId: input.trackId, timelineIn: input.timelineIn };
+
+  let clip: Clip;
+
+  if (input.type === 'subtitle') {
+    const sClip: SubtitleClip = {
+      ...baseOverride,
+      type: 'subtitle',
+      timelineOut: input.timelineIn + 2,
+      text: input.text ?? '',
+      transcriptSegmentIds: input.transcriptSegmentIds,
+    };
+    if (input.timelineIn !== undefined && input.sourceOut !== undefined) {
+      sClip.timelineOut = input.sourceOut;
+    }
+    clip = sClip;
+  } else {
+    const sourceIn = input.sourceIn ?? 0;
+    const sourceOut = input.sourceOut ?? (sourceIn + 1);
+    const mClip: MediaClip = {
+      ...baseOverride,
+      type: input.type as 'video' | 'audio' | 'image',
+      mediaId: input.mediaId ?? '',
+      sourceIn,
+      sourceOut,
+      speed: 1,
+      timelineOut: input.timelineIn + (sourceOut - sourceIn),
+    };
+    clip = mClip;
+  }
+
+  track.clips.push(clip);
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `创建片段 ${clip.id}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch, clip };
+}
+
+// ─── trimClip ───────────────────────────────────────────────────────
+
+export function trimClip(timeline: Timeline, input: TrimClipInput): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const found = findClip(timeline2, input.clipId);
+  if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+
+  const clip = found.clip as MediaClip;
+  const { mode } = input;
+
+  if (mode === 'left' || mode === 'both') {
+    if (input.sourceIn !== undefined) clip.sourceIn = input.sourceIn;
+    if (input.timelineIn !== undefined) clip.timelineIn = input.timelineIn;
+  }
+  if (mode === 'right' || mode === 'both') {
+    if (input.sourceOut !== undefined) clip.sourceOut = input.sourceOut;
+    if (input.timelineOut !== undefined) clip.timelineOut = input.timelineOut;
+  }
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `裁剪片段 ${input.clipId}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── splitClip ──────────────────────────────────────────────────────
+
+export function splitClip(timeline: Timeline, input: SplitClipInput): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const found = findClip(timeline2, input.clipId);
+  if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+
+  const original = found.clip;
+  if (input.time <= original.timelineIn || input.time >= original.timelineOut) {
+    throw new Error(`Split time ${input.time} is outside clip bounds [${original.timelineIn}, ${original.timelineOut}]`);
+  }
+
+  const mOriginal = original as MediaClip;
+  const splitSourceTime = mOriginal.sourceIn + (input.time - mOriginal.timelineIn) * mOriginal.speed;
+
+  const clip1: MediaClip = {
+    ...mOriginal,
+    timelineOut: input.time,
+    sourceOut: splitSourceTime,
+  };
+
+  const clip2: MediaClip = {
+    ...mOriginal,
+    id: nextClipId(),
+    timelineIn: input.time,
+    sourceIn: splitSourceTime,
+    timelineOut: mOriginal.timelineOut,
+    sourceOut: mOriginal.sourceOut,
+  };
+
+  found.track.clips = found.track.clips.map((c) => (c.id === original.id ? clip1 : c));
+  found.track.clips.push(clip2);
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `分割片段 ${input.clipId} 在 ${input.time}s`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── moveClip ───────────────────────────────────────────────────────
+
+export function moveClip(timeline: Timeline, input: MoveClipInput): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const found = findClip(timeline2, input.clipId);
+  if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+
+  const duration = found.clip.timelineOut - found.clip.timelineIn;
+  const offset = input.timelineIn - found.clip.timelineIn;
+
+  found.clip.timelineIn = input.timelineIn;
+  found.clip.timelineOut = input.timelineIn + duration;
+
+  if (input.targetTrackId && input.targetTrackId !== found.clip.trackId) {
+    const targetTrack = findTrack(timeline2, input.targetTrackId);
+    if (!targetTrack) throw new Error(`Target track not found: ${input.targetTrackId}`);
+    found.track.clips = found.track.clips.filter((c) => c.id !== found.clip.id);
+    found.clip.trackId = input.targetTrackId;
+    targetTrack.clips.push(found.clip);
+  }
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `移动片段 ${input.clipId} 到 ${input.timelineIn}s`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── deleteClip ─────────────────────────────────────────────────────
+
+export function deleteClip(timeline: Timeline, input: DeleteClipInput): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  for (const track of timeline2.tracks) {
+    track.clips = track.clips.filter((c) => !input.clipIds.includes(c.id));
+  }
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `删除片段 ${input.clipIds.join(', ')}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── reorderClips (内部排序) ────────────────────────────────────────
+
+export function reorderClips(timeline: Timeline, trackId: string, clipIds: string[]): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const track = findTrack(timeline2, trackId);
+  if (!track) throw new Error(`Track not found: ${trackId}`);
+
+  const clipMap = new Map(track.clips.map((c) => [c.id, c]));
+  const reordered = clipIds.map((id) => clipMap.get(id)).filter(Boolean) as Clip[];
+  const rest = track.clips.filter((c) => !clipIds.includes(c.id));
+  track.clips = [...reordered, ...rest];
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `重排片段 ${trackId}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}

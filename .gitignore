@@ -1,0 +1,35 @@
+# Build outputs
+build/
+dist/
+out/
+*.exe
+
+# Media / test data
+*.mp4
+*.wav
+*.png
+*.jpg
+*.jpeg
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Environment
+.env
+.env.local
+*.log

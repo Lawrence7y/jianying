@@ -1,0 +1,19 @@
+appId: com.aiedit.workbench
+productName: AI剪辑工作台
+directories:
+  output: release
+files:
+  - dist/**/*
+  - electron/**/*.js
+  - package.json
+extraResources:
+  - from: ../../docs/user
+    to: docs/user
+    filter:
+      - "*.md"
+  - from: ../../README.md
+    to: README.md
+win:
+  target: portable
+  signAndEditExecutable: false
+  artifactName: AIEdit-v${version}-win-x64-portable.exe

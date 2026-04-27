@@ -40,7 +40,12 @@ export default function PreviewPanel() {
 
   return (
     <div className="panel" id="panel-preview">
-      <div className="panel-header">预览</div>
+      <div className="panel-header">
+        <div className="panel-header-main">
+          <span className="panel-title">预览区</span>
+          <span className="panel-subtitle">Video Preview</span>
+        </div>
+      </div>
       <div className="panel-body preview-body">
         <div className="preview-viewport" style={{ position: 'relative' }}>
           {currentMediaMissing ? (

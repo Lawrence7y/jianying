@@ -1,0 +1,124 @@
+import type { AiCommandEnvelope, AiCommandExecutionResult, CommandContext, CommandPreview } from './commandTypes';
+import { validateCommand } from './commandValidator';
+import type { ValidationResult } from './commandValidator';
+import { addTrace } from './commandTrace';
+
+export interface AiCommandExecutor {
+  validate(command: AiCommandEnvelope, context: CommandContext): ValidationResult;
+  preview(command: AiCommandEnvelope, context: CommandContext): CommandPreview;
+  execute(command: AiCommandEnvelope, context: CommandContext): Promise<AiCommandExecutionResult>;
+}
+
+const IMPLEMENTED_TYPES = new Set([
+  'create_clip_from_transcript', 'create_clips_from_ranges', 'delete_clip',
+  'trim_clip', 'reorder_clips', 'export_final_video', 'export_jianying_draft',
+]);
+
+export function createCommandExecutor(
+  onSelectTranscript?: (ids: string[]) => void,
+  onAddClipFromTranscript?: (mediaId: string, sourceIn: number, sourceOut: number, timelineIn: number, text: string, ids: string[]) => void,
+  onDeleteClip?: (clipIds: string[]) => void,
+  onTrimClip?: (clipId: string, timelineOut: number) => void,
+  onExportVideo?: () => void,
+  onExportJianying?: () => void,
+): AiCommandExecutor {
+  return {
+    validate(command: AiCommandEnvelope, context: CommandContext): ValidationResult {
+      return validateCommand(command, context);
+    },
+
+    preview(command: AiCommandEnvelope, context: CommandContext): CommandPreview {
+      const affectedClipIds: string[] = [];
+      const affectedTrackIds: string[] = [];
+      const payload = command.payload as Record<string, unknown>;
+      if (typeof payload.clipId === 'string') affectedClipIds.push(payload.clipId);
+      if (Array.isArray(payload.clipIds)) affectedClipIds.push(...(payload.clipIds as string[]));
+      if (typeof payload.targetTrackId === 'string') affectedTrackIds.push(payload.targetTrackId);
+      return { commandId: command.id, summary: command.reason ?? `执行 ${command.type}`, affectedClipIds, affectedTrackIds, warnings: [] };
+    },
+
+    async execute(command: AiCommandEnvelope, context: CommandContext): Promise<AiCommandExecutionResult> {
+      const validation = validateCommand(command, context);
+      if (!validation.valid) {
+        addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '命令校验失败' });
+        return { commandId: command.id, status: 'failed', message: '命令校验失败', errors: validation.errors };
+      }
+
+      if (!IMPLEMENTED_TYPES.has(command.type)) {
+        addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: `命令类型尚未实现: ${command.type}` });
+        return { commandId: command.id, status: 'failed', message: `命令类型尚未实现: ${command.type}` };
+      }
+
+      const payload = command.payload as Record<string, any>;
+
+      addTrace(command.id, 'executor', `开始执行: ${command.type}`);
+
+      switch (command.type) {
+        case 'create_clip_from_transcript': {
+          const ids = payload.transcriptSegmentIds as string[];
+          if (!ids || ids.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无选中文本片段' });
+            return { commandId: command.id, status: 'failed', message: '无选中文本片段' };
+          }
+          onSelectTranscript?.(ids);
+          const mediaId = (payload.mediaId as string) || '';
+          if (payload.appendToTimeline && mediaId && onAddClipFromTranscript) {
+            const allSegs = context.transcripts.flatMap((t: any) => t.segments);
+            const selected = allSegs.filter((s: any) => ids.includes(s.id));
+            if (selected.length > 0) {
+              const sorted = [...selected].sort((a: any, b: any) => a.start - b.start);
+              const sourceIn = Math.max(0, sorted[0].start - ((payload.paddingBefore as number) ?? 0.2));
+              const sourceOut = sorted[sorted.length - 1].end + ((payload.paddingAfter as number) ?? 0.25);
+              const text = sorted.map((s: any) => s.text).join('');
+              const maxOut = Math.max(0, ...context.timeline.tracks.flatMap((t: any) => t.clips.map((c: any) => c.timelineOut)));
+              onAddClipFromTranscript(mediaId, sourceIn, sourceOut, maxOut, text, ids);
+            }
+          }
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已选择 ${ids.length} 个文本片段` };
+        }
+        case 'delete_clip': {
+          const clipIds = payload.clipIds as string[];
+          if (!clipIds || clipIds.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无片段 ID' });
+            return { commandId: command.id, status: 'failed', message: '无片段 ID' };
+          }
+          onDeleteClip?.(clipIds);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已删除 ${clipIds.length} 个片段` };
+        }
+        case 'trim_clip': {
+          const clipId = payload.clipId as string;
+          if (!clipId) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无片段 ID' });
+            return { commandId: command.id, status: 'failed', message: '无片段 ID' };
+          }
+          if (payload.timelineOut !== undefined) onTrimClip?.(clipId, payload.timelineOut);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '片段已裁剪' };
+        }
+        case 'export_final_video':
+          onExportVideo?.();
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '已发起 MP4 导出任务' };
+        case 'export_jianying_draft':
+          if (!onExportJianying) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '剪映导出回调未接入' });
+            return { commandId: command.id, status: 'failed', message: '剪映草稿导出功能未就绪' };
+          }
+          addTrace(command.id, 'executor', `开始执行: 剪映草稿导出`);
+          try {
+            await onExportJianying();
+            addTrace(command.id, 'executor', `执行成功: 剪映草稿导出`);
+            return { commandId: command.id, status: 'success', message: '剪映草稿导出成功 (Skill/JyProject)' };
+          } catch (e: any) {
+            addTrace(command.id, 'executor', `执行失败: 剪映草稿导出`, { error: e.message });
+            return { commandId: command.id, status: 'failed', message: `剪映草稿导出失败: ${e.message}` };
+          }
+        default:
+          addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: `未实现: ${command.type}` });
+          return { commandId: command.id, status: 'failed', message: `未实现: ${command.type}` };
+      }
+    },
+  };
+}

@@ -9,6 +9,7 @@ interface UIState {
   settingsTab: SettingsTabKey;
   showSettings: boolean;
   showExport: boolean;
+  /** @deprecated Use `selectedSegments` with `toggleSelectedSegment` instead. */
   selectedTranscriptIds: string[];
   exportJobId: string | null;
   exportStatus: string;
@@ -25,7 +26,9 @@ interface UIState {
   setSettingsTab: (tab: SettingsTabKey) => void;
   toggleSettings: () => void;
   toggleExport: () => void;
+  /** @deprecated Use `setSelectedSegments` or `addSelectedSegments` instead. */
   setSelectedTranscriptIds: (ids: string[]) => void;
+  /** @deprecated Use `toggleSelectedSegment` instead. */
   toggleTranscriptId: (id: string) => void;
   setExportJob: (jobId: string | null) => void;
   setExportStatus: (status: string) => void;

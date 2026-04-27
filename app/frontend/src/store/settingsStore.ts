@@ -93,6 +93,11 @@ export interface IntegrationSettings {
   httpProxy: string;
   httpsProxy: string;
   noProxy: string;
+  llmBaseUrl: string;
+  llmModel: string;
+  llmJsonMode: boolean;
+  dependencyChecks: DependencyCheckResult[];
+  lastDependencyCheckAt: string | null;
 }
 
 interface SettingsStoreState {
@@ -108,9 +113,6 @@ interface SettingsStoreState {
   defaultExportPath: string;
   audioBitrate: string;
   audioSampleRate: string;
-  dependencyChecks: DependencyCheckResult[];
-  lastDependencyCheckAt: string | null;
-
   general: GeneralSettings;
   ai: AISettings;
   timeline: TimelineSettings;
@@ -140,9 +142,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   defaultExportPath: '',
   audioBitrate: '192',
   audioSampleRate: '48000',
-  dependencyChecks: [],
-  lastDependencyCheckAt: null,
-
   general: {
     autoSave: true,
     autoSaveIntervalMin: 5,
@@ -227,6 +226,11 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     httpProxy: '',
     httpsProxy: '',
     noProxy: '',
+    llmBaseUrl: '',
+    llmModel: 'gpt-4o',
+    llmJsonMode: true,
+    dependencyChecks: [],
+    lastDependencyCheckAt: null,
   },
 
   setProvider: (p) => set({ provider: p }),
@@ -236,13 +240,17 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     const pf = useProjectStore.getState().projectFile;
     if (!pf) return;
     const s = pf.settingsSnapshot;
+    const oldTopLevel = pf.integrations?.dependencyChecks ?? [];
     set({
       cachePath: s.general.cachePath ?? '',
       cacheMaxSizeGB: pf.cache.maxSizeGB ?? 20,
       defaultFormat: (s.export.defaultFormat as any) ?? 'mp4',
       defaultExportPath: s.export.outputPath ?? '',
-      dependencyChecks: pf.integrations.dependencyChecks ?? [],
-      lastDependencyCheckAt: pf.integrations.lastDependencyCheckAt ?? null,
+      integration: {
+        ...get().integration,
+        dependencyChecks: oldTopLevel.length > 0 ? oldTopLevel : get().integration.dependencyChecks,
+        lastDependencyCheckAt: pf.integrations?.lastDependencyCheckAt ?? get().integration.lastDependencyCheckAt,
+      },
     });
   },
 
@@ -254,23 +262,33 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     pf.settingsSnapshot.export.defaultFormat = s.defaultFormat;
     pf.settingsSnapshot.export.outputPath = s.defaultExportPath;
     pf.cache.maxSizeGB = s.cacheMaxSizeGB;
-    pf.integrations.dependencyChecks = s.dependencyChecks;
-    pf.integrations.lastDependencyCheckAt = s.lastDependencyCheckAt ?? undefined;
+    pf.integrations.dependencyChecks = s.integration.dependencyChecks;
+    pf.integrations.lastDependencyCheckAt = s.integration.lastDependencyCheckAt ?? undefined;
     useProjectStore.getState().markDirty();
   },
 
   runDependencyCheck: async () => {
     const api = window.electronAPI;
-    if (!api) return;
+    if (!api || !api.depsCheckAll) return;
     const s = get();
-    const results = await api.runDependencyCheck({
-      ffmpegPath: '',
+    const results = await api.depsCheckAll({
+      ffmpegPath: s.integration.ffmpegPath,
       pythonPath: s.pythonPath,
+      backendDir: '',
       whisperServiceUrl: s.whisperServiceUrl,
+      jianyingPath: s.integration.jianyingPath,
+      cliSkillPath: s.integration.cliSkillPath,
       cachePath: s.cachePath,
       exportPath: s.defaultExportPath,
+      llmBaseUrl: s.integration.llmBaseUrl,
     });
-    set({ dependencyChecks: results, lastDependencyCheckAt: new Date().toISOString() });
+    set((state) => ({
+      integration: {
+        ...state.integration,
+        dependencyChecks: results,
+        lastDependencyCheckAt: new Date().toISOString(),
+      },
+    }));
     const pf = useProjectStore.getState().projectFile;
     if (pf) {
       pf.integrations.dependencyChecks = results;

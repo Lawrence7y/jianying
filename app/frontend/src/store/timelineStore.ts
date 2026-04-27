@@ -1,0 +1,78 @@
+import { create } from 'zustand';
+import type { Timeline, Seconds, MediaClip, SubtitleClip, Clip, ClipType } from '@core/timeline-model';
+import { createClip, trimClip, splitClip, moveClip, deleteClip } from '@core/timeline-model';
+import { useProjectStore } from './projectStore';
+
+interface TimelineUIState {
+  playhead: Seconds;
+  zoom: number; // pixels per second
+  selectedClipId: string | null;
+
+  setPlayhead: (t: Seconds) => void;
+  setZoom: (z: number) => void;
+  setSelectedClip: (id: string | null) => void;
+
+  addClipFromTranscript: (
+    mediaId: string,
+    trackId: string,
+    sourceIn: Seconds,
+    sourceOut: Seconds,
+    timelineIn: Seconds,
+    text: string,
+    transcriptSegmentIds: string[],
+  ) => void;
+
+  getClips: () => Clip[];
+  getTimeline: () => Timeline | null;
+}
+
+export const useTimelineStore = create<TimelineUIState>((set, get) => ({
+  playhead: 0,
+  zoom: 50,
+  selectedClipId: null,
+
+  setPlayhead: (t) => set({ playhead: t }),
+  setZoom: (z) => set({ zoom: Math.max(10, Math.min(500, z)) }),
+  setSelectedClip: (id) => set({ selectedClipId: id }),
+
+  addClipFromTranscript: (mediaId, trackId, sourceIn, sourceOut, timelineIn, text, transcriptSegmentIds) => {
+    const store = useProjectStore.getState();
+    const tl = store.getTimeline();
+    if (!tl) return;
+
+    // Add video clip
+    const videoResult = createClip(tl, {
+      trackId: 'track_video_main',
+      mediaId,
+      type: 'video',
+      sourceIn,
+      sourceOut,
+      timelineIn,
+    });
+    store.applyPatch(videoResult.patch);
+
+    // Add subtitle clip
+    const updatedTl = store.getTimeline();
+    if (!updatedTl) return;
+    const subtitleResult = createClip(updatedTl, {
+      trackId: 'track_subtitle_main',
+      type: 'subtitle',
+      timelineIn,
+      sourceOut: sourceOut - sourceIn,
+      text,
+      transcriptSegmentIds,
+    });
+    store.applyPatch(subtitleResult.patch);
+  },
+
+  getClips: () => {
+    const store = useProjectStore.getState();
+    const tl = store.getTimeline();
+    if (!tl) return [];
+    return tl.tracks.flatMap((t) => t.clips);
+  },
+
+  getTimeline: () => {
+    return useProjectStore.getState().getTimeline();
+  },
+}));

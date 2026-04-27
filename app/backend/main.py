@@ -1,0 +1,88 @@
+"""
+AI 剪辑工作台 — Python 后端服务
+Phase V0.1: 媒体信息、转写、FFmpeg 导出
+"""
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from fastapi import FastAPI
+from pydantic import BaseModel
+from typing import Optional
+import uvicorn
+
+from services.media_info_service import get_media_info
+from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
+from services.ffmpeg_service import create_export_job, run_export, get_job_status
+
+app = FastAPI(title="AI Edit Backend", version="0.3.1")
+executor = ThreadPoolExecutor(max_workers=2)
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+
+
+class MediaInfoRequest(BaseModel):
+    path: str
+
+
+class TranscribeRequest(BaseModel):
+    audioPath: str
+    language: Optional[str] = None
+    whisperServiceUrl: Optional[str] = "http://127.0.0.1:8000"
+
+
+class TranscribeLocalRequest(BaseModel):
+    audioPath: str
+    language: Optional[str] = None
+    modelSize: Optional[str] = "base"
+    pythonPath: str = "python"
+
+
+class ExportStartRequest(BaseModel):
+    plan: dict
+
+
+@app.get("/health", response_model=HealthResponse)
+def health_check():
+    return HealthResponse(status="ok", version="0.3.1")
+
+
+@app.post("/api/media/info")
+def media_info(req: MediaInfoRequest):
+    return get_media_info(req.path)
+
+
+@app.post("/api/transcribe")
+def transcribe(req: TranscribeRequest):
+    result = transcribe_audio(req.audioPath, req.whisperServiceUrl, req.language)
+    return result
+
+
+@app.post("/api/export/ffmpeg")
+def start_export(req: ExportStartRequest):
+    job = create_export_job(req.plan)
+    executor.submit(run_export, job.id, req.plan)
+    return {"jobId": job.id, "status": "queued"}
+
+
+@app.get("/api/export/ffmpeg/{job_id}")
+def check_export(job_id: str):
+    status = get_job_status(job_id)
+    if status is None:
+        return {"error": "Job not found"}
+    return status
+
+
+@app.post("/api/transcribe/local")
+def transcribe_local_endpoint(req: TranscribeLocalRequest):
+    result = transcribe_local(req.audioPath, req.pythonPath, req.modelSize, req.language)
+    if "error" in result:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=500, content=result)
+    return result
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8910)

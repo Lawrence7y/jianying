@@ -59,7 +59,12 @@ export default function MediaPanel() {
 
   return (
     <div className="panel" id="panel-media">
-      <div className="panel-header">素材</div>
+      <div className="panel-header">
+        <div className="panel-header-main">
+          <span className="panel-title">素材区</span>
+          <span className="panel-subtitle">Media Assets</span>
+        </div>
+      </div>
       <div className="panel-body">
         <button className="btn btn-primary" onClick={handleImport} disabled={importing}>
           {importing ? '导入中...' : '导入素材'}

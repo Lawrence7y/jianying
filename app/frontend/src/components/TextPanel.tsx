@@ -242,7 +242,12 @@ export default function TextPanel() {
 
   return (
     <div className="panel" id="panel-text">
-      <div className="panel-header">文本</div>
+      <div className="panel-header">
+        <div className="panel-header-main">
+          <span className="panel-title">文本区</span>
+          <span className="panel-subtitle">自动转写（双击句子跳转时间线）</span>
+        </div>
+      </div>
       <div className="panel-body" style={allSegments.length > 0 ? { alignItems: 'stretch', justifyContent: 'flex-start' } : undefined}>
         {allSegments.length === 0 ? (
           <>

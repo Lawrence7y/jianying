@@ -51,6 +51,12 @@ function buildContext(): PlannerContext {
     hasMedia: (ps.projectFile?.media ?? []).length > 0,
     hasSkillExport: true,
     projectName: ps.projectFile?.project.name ?? '',
+    // V0.7: multi-media context
+    mediaCount: (ps.projectFile?.media ?? []).filter(m => m.type === 'video').length,
+    transcriptCount: (ps.projectFile?.transcripts ?? []).length,
+    activeMediaId: ui.activeMediaId,
+    selectedSegments: ui.selectedSegments,
+    crossMediaCount: new Set(ui.selectedSegments.map(s => s.mediaId)).size,
   };
 }
 

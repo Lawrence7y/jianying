@@ -1,0 +1,120 @@
+import React from 'react';
+import { useAiCommandStore } from '../store/aiCommandStore';
+import type { AiCommandPlan } from '@core/command-system';
+
+interface PlanDiff {
+  addedClips: number;
+  removedClips: number;
+  modifiedClips: number;
+  selectedSegments: number;
+  exportTargets: string[];
+  details: string[];
+}
+
+function computePlanDiff(plan: AiCommandPlan | null): PlanDiff | null {
+  if (!plan || plan.status !== 'ready') return null;
+  const diff: PlanDiff = { addedClips: 0, removedClips: 0, modifiedClips: 0, selectedSegments: 0, exportTargets: [], details: [] };
+  for (const cmd of plan.commands) {
+    switch (cmd.type) {
+      case 'create_clip_from_transcript': {
+        const count = (cmd.payload.transcriptSegmentIds as string[])?.length ?? 0;
+        diff.addedClips += count;
+        diff.selectedSegments = count;
+        diff.details.push(`选中 ${count} 个文本片段${cmd.payload.appendToTimeline ? '并添加到时间线' : ''}`);
+        break;
+      }
+      case 'delete_clip': {
+        const count = (cmd.payload.clipIds as string[])?.length ?? 0;
+        diff.removedClips += count;
+        diff.details.push(`删除 ${count} 个片段`);
+        break;
+      }
+      case 'trim_clip': {
+        diff.modifiedClips += 1;
+        diff.details.push(`裁剪片段 ${cmd.payload.clipId}`);
+        break;
+      }
+      case 'export_final_video':
+        diff.exportTargets.push(`MP4 成片 (${cmd.payload.format})`);
+        break;
+      case 'export_jianying_draft':
+        diff.exportTargets.push(`剪映草稿 (Skill/JyProject)`);
+        break;
+    }
+  }
+  return diff;
+}
+
+export default function AiPlanPreview() {
+  const plan = useAiCommandStore((s) => s.currentPlan);
+  const mode = useAiCommandStore((s) => s.mode);
+  const confirmPlan = useAiCommandStore((s) => s.confirmPlan);
+  const cancelPlan = useAiCommandStore((s) => s.cancelPlan);
+
+  if (!plan || mode !== 'plan_ready') return null;
+
+  return (
+    <div className="modal-overlay">
+      <div className="modal" style={{ width: 400 }}>
+        <div className="modal-header"><h2>AI 操作计划</h2></div>
+        <div className="modal-body">
+          {plan.status === 'needs_clarification' && (
+            <p style={{ color: '#ca8a04' }}>{plan.clarificationMessage}</p>
+          )}
+          {plan.status === 'unsupported' && (
+            <p style={{ color: '#e03a3a' }}>{plan.clarificationMessage}</p>
+          )}
+          {plan.status === 'ready' && (
+            <>
+              <p style={{ fontWeight: 500 }}>{plan.summary}</p>
+              {plan.warnings.length > 0 && (
+                <div style={{ marginTop: 8, fontSize: 12, color: '#ca8a04' }}>
+                  {plan.warnings.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}
+                </div>
+              )}
+              {plan.requiresDoubleConfirm && (
+                <div style={{ marginTop: 8, padding: 10, background: '#fef2f2', borderRadius: 8, fontSize: 12, color: '#e03a3a', border: '1px solid #fecaca', lineHeight: 1.6 }}>
+                  <p style={{ fontWeight: 600, marginBottom: 4 }}>⚠ 高风险操作</p>
+                  {plan.commands.some((c) => c.type === 'delete_clip') && <p>· 将删除时间线中的片段</p>}
+                  {plan.commands.some((c) => c.type === 'export_final_video') && <p>· 将导出最终视频</p>}
+                  {plan.commands.some((c) => c.type === 'export_jianying_draft') && <p>· 将导出剪映草稿</p>}
+                  {plan.commands.some((c) => c.type === 'remove_silence') && <p>· 将移除时间线中的所有静音部分</p>}
+                  {plan.commands.some((c) => c.type === 'remove_filler_words') && <p>· 将移除时间线中的废话部分</p>}
+                  {plan.commands.some((c) => c.type === 'compress_to_duration') && <p>· 将压缩时间线到指定时长</p>}
+                  <p style={{ marginTop: 4 }}>执行前会保存快照，可撤销。确认继续？</p>
+                </div>
+              )}
+              {(() => {
+                const diff = computePlanDiff(plan);
+                if (!diff) return null;
+                return (
+                  <div style={{ fontSize: 12, lineHeight: 1.8, marginBottom: 8 }}>
+                    <p style={{ fontWeight: 500, marginBottom: 4 }}>将执行以下操作：</p>
+                    {diff.addedClips > 0 && <div style={{ color: '#16a34a' }}>+ 新增 timeline clips: {diff.addedClips} 个</div>}
+                    {diff.removedClips > 0 && <div style={{ color: '#e03a3a' }}>- 删除 timeline clips: {diff.removedClips} 个</div>}
+                    {diff.modifiedClips > 0 && <div style={{ color: '#ca8a04' }}>~ 修改 clips: {diff.modifiedClips} 个</div>}
+                    {diff.selectedSegments > 0 && <div>选中 transcript segments: {diff.selectedSegments} 个</div>}
+                    {diff.exportTargets.map((t: string, i: number) => <div key={i}>导出目标: {t}</div>)}
+                  </div>
+                );
+              })()}
+              <div style={{ marginTop: 8, fontSize: 11, color: '#6b7280' }}>
+                {plan.commands.length} 条命令
+              </div>
+            </>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button className="btn" onClick={cancelPlan}>
+            {plan.status === 'ready' ? '取消' : '关闭'}
+          </button>
+          {plan.status === 'ready' && (
+            <button className="btn btn-primary" onClick={confirmPlan}>
+              {plan.requiresDoubleConfirm ? '确认执行（高风险）' : '确认执行'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
