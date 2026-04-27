@@ -1290,3 +1290,68 @@ select.input {
   width: 480px;
   max-width: 90vw;
 }
+
+.api-key-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.api-key-dialog .modal-body {
+  gap: 10px;
+}
+
+.api-key-dialog-note,
+.api-key-dialog-current,
+.api-key-dialog-warning {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.api-key-dialog-warning {
+  color: var(--color-primary);
+}
+
+@media (max-width: 1280px) {
+  .workspace-panels {
+    grid-template-columns: minmax(180px, 0.75fr) minmax(260px, 1.2fr) minmax(220px, 1fr);
+    grid-template-rows: minmax(240px, 1fr) minmax(220px, 0.9fr);
+  }
+
+  .workspace-panel-col:nth-child(4) {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-timeline {
+    height: 180px;
+  }
+}
+
+@media (max-width: 900px) {
+  body {
+    overflow: auto;
+  }
+
+  .workspace,
+  .app-shell,
+  #root {
+    min-height: 100vh;
+    height: auto;
+    overflow: auto;
+  }
+
+  .workspace-panels {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    overflow: visible;
+  }
+
+  .workspace-panel-col {
+    min-height: 260px;
+  }
+
+  .workspace-timeline {
+    height: 220px;
+    padding: 0 8px 8px;
+  }
+}

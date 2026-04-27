@@ -273,7 +273,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     const s = get();
     const results = await api.depsCheckAll({
       ffmpegPath: s.integration.ffmpegPath,
-      pythonPath: s.pythonPath,
+      pythonPath: s.integration.pythonEnvPath || s.pythonPath,
       backendDir: '',
       whisperServiceUrl: s.whisperServiceUrl,
       jianyingPath: s.integration.jianyingPath,

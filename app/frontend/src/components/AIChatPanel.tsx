@@ -3,17 +3,17 @@ import { useAiCommandStore } from '../store/aiCommandStore';
 import { hasUndo } from '@core/command-system';
 
 const QUICK_COMMANDS = [
-  '选择包含"重点"的句子',
+  '根据关键词"价格"生成粗剪',
+  '把教程相关内容生成粗剪',
+  '选择废话候选',
+  '生成标题和摘要',
   '添加选中文本到时间线',
-  '删除第 1 个片段',
-  '清空时间线',
-  '剪成 10 秒',
   '导出 MP4',
   '导出剪映草稿',
 ];
 
-const CAPABILITIES = ['文本选择', '时间线编辑', '导出 MP4', '剪映草稿'];
-const LIMITATIONS = ['自动剪辑', '滤镜', '转场', '多轨合成'];
+const CAPABILITIES = ['文本选择', 'AI 粗剪计划', '时间线编辑', '导出 MP4', '剪映草稿'];
+const LIMITATIONS = ['自动高光评分', '滤镜', '转场', '复杂多轨合成'];
 
 export default function AIChatPanel() {
   const userPrompt = useAiCommandStore((s) => s.userPrompt);

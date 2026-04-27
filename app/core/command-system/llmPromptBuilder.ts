@@ -17,7 +17,7 @@ const SYSTEM_PROMPT = `你是一个视频剪辑时间线助手。你只能输出
   "risks": ["string"]
 }
 
-可用的命令类型（仅限以下 6 种）:
+可用的可执行命令类型（仅限以下 6 种；粗剪也必须用这些安全命令表达）:
 - create_clip_from_transcript: 选择 transcript 片段或添加到时间线
 - delete_clip: 删除片段，payload.clipIds (字符串数组)
 - trim_clip: 裁剪片段，payload.clipId + payload.timelineOut
@@ -34,7 +34,9 @@ const SYSTEM_PROMPT = `你是一个视频剪辑时间线助手。你只能输出
 6. 如果用户意图不明确，status 设为 "needs_clarification"
 7. 如果用户请求操作无法完成，status 设为 "unsupported"
 8. 不要输出 Markdown，不要输出解释性文字，不要输出代码块标记，只输出纯 JSON
-9. 你对时间线内容的任何修改均需用户确认后才执行`;
+9. 你对时间线内容的任何修改均需用户确认后才执行
+10. 如果用户要求“粗剪”“按主题选片”“按关键词选片”，优先输出 create_clip_from_transcript；不得输出 remove_silence、remove_filler_words、extract_highlights 或 compress_to_duration
+11. 如果用户要求“生成标题/摘要”，但没有可写入项目的字段，请返回 needs_clarification 或 unsupported，不要编造写入命令`;
 
 export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
   const allSegments = ctx.transcripts.flat();

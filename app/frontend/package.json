@@ -10,7 +10,14 @@
     "dev": "vite build && electron .",
     "build:renderer": "vite build",
     "build:electron": "npx tsc -p electron/tsconfig.json",
-    "dist:win": "npm run build:electron && npm run build:renderer && electron-builder --config electron-builder.yml"
+    "dist:win": "npm run build:electron && npm run build:renderer && electron-builder --config electron-builder.yml",
+    "verify:timeline-phase1": "node scripts/verify-timeline-phase1.mjs",
+    "verify:timeline-operations": "node scripts/verify-timeline-operations.mjs",
+    "verify:timeline-edit-math": "node scripts/verify-timeline-edit-math.mjs",
+    "verify:subtitles-phase2": "node scripts/verify-subtitles-phase2.mjs",
+    "verify:audio-phase3": "node scripts/verify-audio-phase3.mjs",
+    "verify:ai-phase4": "node scripts/verify-ai-phase4.mjs",
+    "verify:preview-ux-phase5": "node scripts/verify-preview-ux-phase5.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.11.0",

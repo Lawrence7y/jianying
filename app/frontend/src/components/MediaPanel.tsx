@@ -4,6 +4,7 @@ import { useProjectStore } from '../store/projectStore';
 import { useUIStore } from '../store/uiStore';
 import type { MediaAsset } from '@core/project-model';
 import { getMediaInfo } from '../services/backendClient';
+import { createClip } from '@core/timeline-model';
 
 export default function MediaPanel() {
   const projectFile = useProjectStore((s) => s.projectFile);
@@ -13,6 +14,31 @@ export default function MediaPanel() {
   const [importing, setImporting] = useState(false);
 
   const media = projectFile?.media ?? [];
+
+  const handleAddAudioToTimeline = async (asset: MediaAsset, trackId: 'track_audio_main' | 'track_bgm') => {
+    const store = useProjectStore.getState();
+    const tl = store.getTimeline();
+    if (!tl) return;
+    const targetTrack = tl.tracks.find((track) => track.id === trackId);
+    if (!targetTrack) return;
+
+    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
+    const duration = Math.max(0.1, asset.duration ?? 10);
+    const result = createClip(tl, {
+      trackId,
+      mediaId: asset.id,
+      type: 'audio',
+      sourceIn: 0,
+      sourceOut: duration,
+      timelineIn,
+    });
+    if (result.clip.type === 'audio') {
+      result.clip.volume = 1;
+      result.patch.after = result.timeline;
+    }
+    store.applyPatch(result.patch);
+    await store.saveProject();
+  };
 
   const handleImport = async () => {
     const api = window.electronAPI;
@@ -87,6 +113,18 @@ export default function MediaPanel() {
                   {m.duration ? `${m.duration.toFixed(1)}s` : ''}
                   {m.width ? ` ${m.width}x${m.height}` : ''}
                 </div>
+                {m.type === 'audio' && !m.missing && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(event) => {
+                      event.stopPropagation();
+                      handleAddAudioToTimeline(m, 'track_audio_main');
+                    }}>加到音频轨</button>
+                    <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(event) => {
+                      event.stopPropagation();
+                      handleAddAudioToTimeline(m, 'track_bgm');
+                    }}>加到 BGM</button>
+                  </div>
+                )}
                 {m.missing && (
                   <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={async () => {
                     const api = window.electronAPI;

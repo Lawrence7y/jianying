@@ -53,7 +53,7 @@ function makeDefaultProject(projectId: string, rootPath: string, projectFilePath
   const now = new Date().toISOString();
   return {
     schemaVersion: '1.1.0',
-    appVersion: '0.3.1',
+    appVersion: '1.0.0-preview.1',
     project: {
       id: projectId, name: '新项目', rootPath, projectFilePath,
       width: 1080, height: 1920, fps: 30, defaultLanguage: 'zh-CN',

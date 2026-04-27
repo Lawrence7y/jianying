@@ -29,7 +29,7 @@ export default function DependencyPanel() {
     setChecking(true);
     const result = await api.depsCheckOne(key, {
       ffmpegPath: useSettingsStore.getState().integration.ffmpegPath,
-      pythonPath: useSettingsStore.getState().pythonPath,
+      pythonPath: useSettingsStore.getState().integration.pythonEnvPath || useSettingsStore.getState().pythonPath,
       backendDir: '',
       whisperServiceUrl: useSettingsStore.getState().whisperServiceUrl,
       jianyingPath: useSettingsStore.getState().integration.jianyingPath,

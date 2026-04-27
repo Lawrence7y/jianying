@@ -2,11 +2,26 @@ import type { AiCommandEnvelope, AiCommandExecutionResult, CommandContext, Comma
 import { validateCommand } from './commandValidator';
 import type { ValidationResult } from './commandValidator';
 import { addTrace } from './commandTrace';
+import type { SelectedSegment } from '../project-model/projectTypes';
 
 export interface AiCommandExecutor {
   validate(command: AiCommandEnvelope, context: CommandContext): ValidationResult;
   preview(command: AiCommandEnvelope, context: CommandContext): CommandPreview;
   execute(command: AiCommandEnvelope, context: CommandContext): Promise<AiCommandExecutionResult>;
+}
+
+export interface AiCommandExecutorCallbacks {
+  onSelectTranscript?: (ids: string[]) => void;
+  onAddClipFromTranscript?: (mediaId: string, sourceIn: number, sourceOut: number, timelineIn: number, text: string, ids: string[]) => void;
+  onAddSegmentsToTimeline?: (segments: SelectedSegment[]) => void;
+  onDeleteClip?: (clipIds: string[]) => void;
+  onTrimClip?: (clipId: string, timelineOut: number) => void;
+  onSplitClip?: (clipId: string, time: number) => void;
+  onMoveClip?: (clipId: string, timelineIn: number) => void;
+  onReorderClips?: (trackId: string, clipIds: string[]) => void;
+  onExportVideo?: () => void | Promise<void>;
+  onExportAudio?: () => void | Promise<void>;
+  onExportJianying?: () => void | Promise<void>;
 }
 
 const IMPLEMENTED_TYPES = new Set([
@@ -16,17 +31,42 @@ const IMPLEMENTED_TYPES = new Set([
 ]);
 
 export function createCommandExecutor(
-  onSelectTranscript?: (ids: string[]) => void,
-  onAddClipFromTranscript?: (mediaId: string, sourceIn: number, sourceOut: number, timelineIn: number, text: string, ids: string[]) => void,
-  onDeleteClip?: (clipIds: string[]) => void,
-  onTrimClip?: (clipId: string, timelineOut: number) => void,
-  onSplitClip?: (clipId: string, time: number) => void,
-  onMoveClip?: (clipId: string, timelineIn: number) => void,
-  onReorderClips?: (trackId: string, clipIds: string[]) => void,
-  onExportVideo?: () => void,
-  onExportAudio?: () => void,
-  onExportJianying?: () => void,
+  callbacks: AiCommandExecutorCallbacks = {},
 ): AiCommandExecutor {
+  const {
+    onSelectTranscript,
+    onAddClipFromTranscript,
+    onAddSegmentsToTimeline,
+    onDeleteClip,
+    onTrimClip,
+    onSplitClip,
+    onMoveClip,
+    onReorderClips,
+    onExportVideo,
+    onExportAudio,
+    onExportJianying,
+  } = callbacks;
+
+  function resolveSelectedSegments(ids: string[], context: CommandContext): SelectedSegment[] {
+    const selected: SelectedSegment[] = [];
+    for (const transcript of context.transcripts) {
+      for (const segment of transcript.segments) {
+        if (ids.includes(segment.id)) {
+          selected.push({
+            mediaId: transcript.mediaId,
+            transcriptId: transcript.id,
+            segmentId: segment.id,
+            text: segment.text,
+            start: segment.start,
+            end: segment.end,
+            orderIndex: selected.length,
+          });
+        }
+      }
+    }
+    return selected;
+  }
+
   return {
     validate(command: AiCommandEnvelope, context: CommandContext): ValidationResult {
       return validateCommand(command, context);
@@ -67,7 +107,10 @@ export function createCommandExecutor(
           }
           onSelectTranscript?.(ids);
           const mediaId = (payload.mediaId as string) || '';
-          if (payload.appendToTimeline && mediaId && onAddClipFromTranscript) {
+          if (payload.appendToTimeline && onAddSegmentsToTimeline) {
+            const segments = resolveSelectedSegments(ids, context);
+            if (segments.length > 0) onAddSegmentsToTimeline(segments);
+          } else if (payload.appendToTimeline && mediaId && onAddClipFromTranscript) {
             const allSegs = context.transcripts.flatMap((t: any) => t.segments);
             const selected = allSegs.filter((s: any) => ids.includes(s.id));
             if (selected.length > 0) {
@@ -136,11 +179,11 @@ export function createCommandExecutor(
           return { commandId: command.id, status: 'success', message: `已重排 ${clipIds.length} 个片段` };
         }
         case 'export_final_video':
-          onExportVideo?.();
+          await onExportVideo?.();
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: '已发起 MP4 导出任务' };
         case 'export_audio_only':
-          onExportAudio?.();
+          await onExportAudio?.();
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: '已发起音频导出任务' };
         case 'export_jianying_draft':

@@ -9,11 +9,20 @@ interface PlanDiff {
   selectedSegments: number;
   exportTargets: string[];
   details: string[];
+  willChangeTimeline: boolean;
 }
 
 function computePlanDiff(plan: AiCommandPlan | null): PlanDiff | null {
   if (!plan || plan.status !== 'ready') return null;
-  const diff: PlanDiff = { addedClips: 0, removedClips: 0, modifiedClips: 0, selectedSegments: 0, exportTargets: [], details: [] };
+  const diff: PlanDiff = {
+    addedClips: 0,
+    removedClips: 0,
+    modifiedClips: 0,
+    selectedSegments: 0,
+    exportTargets: [],
+    details: [],
+    willChangeTimeline: false,
+  };
   for (const cmd of plan.commands) {
     switch (cmd.type) {
       case 'create_clip_from_transcript': {
@@ -21,6 +30,7 @@ function computePlanDiff(plan: AiCommandPlan | null): PlanDiff | null {
         diff.addedClips += count;
         diff.selectedSegments = count;
         diff.details.push(`选中 ${count} 个文本片段${cmd.payload.appendToTimeline ? '并添加到时间线' : ''}`);
+        if (cmd.payload.appendToTimeline) diff.willChangeTimeline = true;
         break;
       }
       case 'delete_clip': {
@@ -72,6 +82,25 @@ export default function AiPlanPreview() {
                   {plan.warnings.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}
                 </div>
               )}
+              {plan.roughCut && (
+                <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: 12, lineHeight: 1.6 }}>
+                  <p style={{ fontWeight: 600, marginBottom: 4 }}>AI 粗剪候选</p>
+                  <p>规则：{plan.roughCut.criteria === 'keyword' ? '关键词' : plan.roughCut.criteria === 'topic' ? '主题' : '废话候选'}</p>
+                  <p>条件：{plan.roughCut.query}</p>
+                  <p>命中：{plan.roughCut.matchedSegmentIds.length} 个文本片段，覆盖 {plan.roughCut.matchedMediaCount} 个素材/转写来源</p>
+                  <p>{plan.roughCut.willChangeTimeline ? '确认后会添加到时间线，可撤销。' : '仅选择候选文本，不会直接修改时间线。'}</p>
+                </div>
+              )}
+              {plan.generatedText && (
+                <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12, lineHeight: 1.6 }}>
+                  <p style={{ fontWeight: 600, marginBottom: 4 }}>标题/摘要建议</p>
+                  {plan.generatedText.titles.map((title, index) => (
+                    <div key={index}>标题 {index + 1}：{title}</div>
+                  ))}
+                  <p style={{ marginTop: 6 }}>摘要：{plan.generatedText.summary}</p>
+                  <p style={{ marginTop: 4, color: '#64748b' }}>这些建议不会写入项目文件。</p>
+                </div>
+              )}
               {plan.requiresDoubleConfirm && (
                 <div style={{ marginTop: 8, padding: 10, background: '#fef2f2', borderRadius: 8, fontSize: 12, color: '#e03a3a', border: '1px solid #fecaca', lineHeight: 1.6 }}>
                   <p style={{ fontWeight: 600, marginBottom: 4 }}>⚠ 高风险操作</p>
@@ -110,7 +139,7 @@ export default function AiPlanPreview() {
           </button>
           {plan.status === 'ready' && (
             <button className="btn btn-primary" onClick={confirmPlan}>
-              {plan.requiresDoubleConfirm ? '确认执行（高风险）' : '确认执行'}
+              {plan.commands.length === 0 ? '知道了' : plan.requiresDoubleConfirm ? '确认执行（高风险）' : '确认执行'}
             </button>
           )}
         </div>

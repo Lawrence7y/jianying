@@ -16,12 +16,45 @@ export interface DiagnosticExportContext {
   backendLogPath: string;
 }
 
+const SETTINGS_SECRET_KEYS = [
+  'apikey', 'api_key', 'key', 'secret', 'token', 'password', 'authorization', 'bearer',
+];
+
+const TELEMETRY_SECRET_KEYS = [
+  'apikey', 'api_key', 'secret', 'token', 'password', 'authorization', 'bearer',
+];
+
 function redactApiKey(key: string): string {
   if (!key || key.length < 8) return '***REDACTED***';
   return `${key.slice(0, 3)}...${key.slice(-4)}`;
 }
 
+function redactLocalPaths(text: string): string {
+  return text
+    .replace(/[A-Za-z]:[\\/][^\r\n\t"<>|)]+/g, '[REDACTED_PATH]')
+    .replace(/(^|[\s("'=])((?:\/Users|\/home|\/tmp|\/var\/folders)\/[^\r\n\t"')]+)/g, '$1[REDACTED_PATH]');
+}
+
+function sanitizeText(text: string): string {
+  return redactLocalPaths(text)
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-...REDACTED')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer ***REDACTED***');
+}
+
+function shouldMaskPathValue(key: string): boolean {
+  const lowerKey = key.toLowerCase();
+  return (
+    lowerKey.endsWith('path') ||
+    lowerKey.endsWith('dir') ||
+    lowerKey.endsWith('directory') ||
+    lowerKey.endsWith('file') ||
+    lowerKey.includes('filepath') ||
+    lowerKey.includes('filename')
+  );
+}
+
 function sanitizeJsonKeys(data: any, keysToMask: string[]): any {
+  if (typeof data === 'string') return sanitizeText(data);
   if (!data || typeof data !== 'object') return data;
   if (Array.isArray(data)) return data.map((item: any) => sanitizeJsonKeys(item, keysToMask));
   const result: any = { ...data };
@@ -30,6 +63,10 @@ function sanitizeJsonKeys(data: any, keysToMask: string[]): any {
     if (keysToMask.includes(lowerKey)) {
       const val = result[key];
       result[key] = typeof val === 'string' ? redactApiKey(val) : '***REDACTED***';
+    } else if (shouldMaskPathValue(key) && typeof result[key] === 'string') {
+      result[key] = '[REDACTED_PATH]';
+    } else if (typeof result[key] === 'string') {
+      result[key] = sanitizeText(result[key]);
     } else if (typeof result[key] === 'object' && result[key] !== null) {
       result[key] = sanitizeJsonKeys(result[key], keysToMask);
     }
@@ -43,11 +80,12 @@ function formatTimestamp(): string {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-function copyIfExists(src: string, dest: string): void {
+function copySanitizedTextIfExists(src: string, dest: string): void {
   if (!src) return;
   try {
     if (fs.existsSync(src)) {
-      fs.copyFileSync(src, dest);
+      const content = fs.readFileSync(src, 'utf-8');
+      fs.writeFileSync(dest, sanitizeText(content), 'utf-8');
     }
   } catch {
     // silently ignore copy errors
@@ -74,9 +112,7 @@ export async function exportDiagnosticReport(
     fs.writeFileSync(path.join(reportDir, 'app-info.txt'), appInfo, 'utf-8');
 
     // 2. settings-redacted.json
-    const safeSettings = sanitizeJsonKeys(context.settings, [
-      'apikey', 'api_key', 'key', 'secret', 'token', 'password', 'authorization', 'bearer',
-    ]);
+    const safeSettings = sanitizeJsonKeys(context.settings, SETTINGS_SECRET_KEYS);
     fs.writeFileSync(
       path.join(reportDir, 'settings-redacted.json'),
       JSON.stringify(safeSettings, null, 2),
@@ -84,9 +120,10 @@ export async function exportDiagnosticReport(
     );
 
     // 3. dependency-checks.json
+    const safeDependencyChecks = sanitizeJsonKeys(context.dependencyChecks, TELEMETRY_SECRET_KEYS);
     fs.writeFileSync(
       path.join(reportDir, 'dependency-checks.json'),
-      JSON.stringify(context.dependencyChecks, null, 2),
+      JSON.stringify(safeDependencyChecks, null, 2),
       'utf-8'
     );
 
@@ -106,7 +143,7 @@ export async function exportDiagnosticReport(
         safe.messageCount = safe.messages.length;
         delete safe.messages;
       }
-      return safe;
+      return sanitizeJsonKeys(safe, TELEMETRY_SECRET_KEYS);
     });
     fs.writeFileSync(
       path.join(reportDir, 'recent-tasks.json'),
@@ -122,7 +159,7 @@ export async function exportDiagnosticReport(
       delete safe.videoContent;
       delete safe.projectContent;
       delete safe.transcript;
-      return safe;
+      return sanitizeJsonKeys(safe, TELEMETRY_SECRET_KEYS);
     });
     fs.writeFileSync(
       path.join(reportDir, 'command-trace.json'),
@@ -131,9 +168,9 @@ export async function exportDiagnosticReport(
     );
 
     // 6-8. Log files
-    copyIfExists(context.mainLogPath, path.join(reportDir, 'main.log'));
-    copyIfExists(context.rendererLogPath, path.join(reportDir, 'renderer.log'));
-    copyIfExists(context.backendLogPath, path.join(reportDir, 'backend.log'));
+    copySanitizedTextIfExists(context.mainLogPath, path.join(reportDir, 'main.log'));
+    copySanitizedTextIfExists(context.rendererLogPath, path.join(reportDir, 'renderer.log'));
+    copySanitizedTextIfExists(context.backendLogPath, path.join(reportDir, 'backend.log'));
   } catch (err) {
     // file operation failed (disk full, permissions, etc.); still return the (partial) folder
   }

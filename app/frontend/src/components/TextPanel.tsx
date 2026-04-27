@@ -157,11 +157,12 @@ export default function TextPanel() {
     const result = addClipsFromSegments(tl, segs, 'track_video_main', {
       order,
       mergeGapSec: 0.5,
+      createSubtitleClips: true,
     });
 
     const patch: TimelinePatch = {
       id: `patch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      description: `添加 ${result.addedClipCount} 个片段 (${order})`,
+      description: `添加 ${result.addedClipCount} 个片段 / ${result.addedSubtitleClipCount ?? 0} 条字幕 (${order})`,
       before,
       after: result.timeline,
       createdAt: new Date().toISOString(),
@@ -180,7 +181,7 @@ export default function TextPanel() {
 
     const settings = useSettingsStore.getState();
     const provider = settings.provider;
-    const pythonPath = settings.pythonPath;
+    const pythonPath = settings.integration.pythonEnvPath || settings.pythonPath;
     const modelSize = settings.modelSize;
     const whisperServiceUrl = settings.whisperServiceUrl;
 

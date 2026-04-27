@@ -242,6 +242,19 @@ export interface CommandPreview {
 
 export type AiCommandPlanStatus = 'ready' | 'needs_clarification' | 'unsupported';
 
+export interface RoughCutPlanMetadata {
+  criteria: 'keyword' | 'topic' | 'filler_candidate';
+  query: string;
+  matchedSegmentIds: string[];
+  matchedMediaCount: number;
+  willChangeTimeline: boolean;
+}
+
+export interface GeneratedTextSuggestions {
+  titles: string[];
+  summary: string;
+}
+
 export interface AiCommandPlan {
   id: string;
   status: AiCommandPlanStatus;
@@ -253,6 +266,8 @@ export interface AiCommandPlan {
   risks: string[];
   requiresConfirmation: boolean;
   requiresDoubleConfirm?: boolean;
+  roughCut?: RoughCutPlanMetadata;
+  generatedText?: GeneratedTextSuggestions;
   createdAt: string;
 }
 

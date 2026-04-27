@@ -3,6 +3,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import SettingsPageLayout, { SettingsRow, Toggle } from './SettingsPageLayout';
 import DependencyPanel from '../DependencyPanel';
 import type { DependencyCheckResult } from '@core/project-model';
+import ApiKeyDialog from './ApiKeyDialog';
 
 interface IntegrationFormState {
   ffmpegPath: string;
@@ -56,6 +57,8 @@ export default function IntegrationSettingsPage() {
   const [hasChanges, setHasChanges] = useState(false);
   const [pathWarnings, setPathWarnings] = useState<Record<string, 'missing' | 'not_writable'>>({});
   const [apiKeyStatus, setApiKeyStatus] = useState<{ hasApiKey: boolean; apiKeyMasked: string }>({ hasApiKey: false, apiKeyMasked: '' });
+  const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
+  const [apiKeySaving, setApiKeySaving] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
   const [llmTestResult, setLlmTestResult] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<string | null>(null);
@@ -79,7 +82,12 @@ export default function IntegrationSettingsPage() {
 
   const handleSave = () => {
     const { cachePath, defaultExportPath, ...rest } = integration;
-    useSettingsStore.setState({ integration: rest, cachePath, defaultExportPath });
+    useSettingsStore.setState({
+      integration: rest,
+      cachePath,
+      defaultExportPath,
+      pythonPath: integration.pythonEnvPath || store.pythonPath,
+    });
     store.saveGlobalSettings();
     setHasChanges(false);
   };
@@ -137,14 +145,18 @@ export default function IntegrationSettingsPage() {
     })();
   }, [integration.ffmpegPath, integration.pythonEnvPath, integration.cachePath, integration.defaultExportPath]);
 
-  const handleApiKeyChange = async () => {
-    const newKey = prompt('请输入新的 API Key:');
-    if (!newKey) return;
+  const handleApiKeySave = async (newKey: string) => {
     const api = window.electronAPI;
     if (!api) return;
-    await api.saveApiKey(newKey);
-    const status = await api.getApiKeyStatus();
-    setApiKeyStatus(status);
+    setApiKeySaving(true);
+    try {
+      await api.saveApiKey(newKey);
+      const status = await api.getApiKeyStatus();
+      setApiKeyStatus(status);
+      setApiKeyDialogOpen(false);
+    } finally {
+      setApiKeySaving(false);
+    }
   };
 
   const handleTestLLM = async () => {
@@ -154,7 +166,7 @@ export default function IntegrationSettingsPage() {
     if (!api) return;
     try {
       const result = await api.testLLMConnection();
-      setLlmTestResult(result?.ok ? '连接成功' : '连接失败');
+      setLlmTestResult((result?.success || result?.ok) ? '连接成功' : `连接失败${result?.error ? `: ${result.error}` : ''}`);
     } catch {
       setLlmTestResult('连接失败');
     } finally {
@@ -189,7 +201,7 @@ export default function IntegrationSettingsPage() {
     const api = window.electronAPI;
     if (!api) return;
     const snapshot = {
-      appVersion: await window.electronAPI?.getAppVersion() ?? '0.9.0',
+      appVersion: await window.electronAPI?.getAppVersion() ?? '1.0.0-preview.1',
       settingsSnapshot: store.integration,
       dependencyChecks: store.integration.dependencyChecks,
     };
@@ -328,7 +340,7 @@ export default function IntegrationSettingsPage() {
         <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
           {apiKeyStatus.hasApiKey ? apiKeyStatus.apiKeyMasked : '(未设置)'}
         </span>
-        <button className="btn" onClick={handleApiKeyChange} style={{ marginLeft: 8 }}>{apiKeyStatus.hasApiKey ? '修改' : '设置'}</button>
+        <button className="btn" onClick={() => setApiKeyDialogOpen(true)} style={{ marginLeft: 8 }}>{apiKeyStatus.hasApiKey ? '修改' : '设置'}</button>
       </SettingsRow>
 
       <SettingsRow label="JSON Mode">
@@ -345,6 +357,14 @@ export default function IntegrationSettingsPage() {
           </span>
         )}
       </SettingsRow>
+      <ApiKeyDialog
+        open={apiKeyDialogOpen}
+        title="设置 LLM API Key"
+        maskedKey={apiKeyStatus.hasApiKey ? apiKeyStatus.apiKeyMasked : '未设置'}
+        saving={apiKeySaving}
+        onCancel={() => setApiKeyDialogOpen(false)}
+        onSave={handleApiKeySave}
+      />
     </SettingsPageLayout>
   );
 }

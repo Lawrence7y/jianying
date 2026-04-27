@@ -54,6 +54,8 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   const timeline = useProjectStore.getState().getTimeline();
   const isAudioOnly = exportTarget === 'audio' || format === 'mp3' || format === 'wav';
   const videoClips = timeline?.tracks?.find((t) => t.type === 'video')?.clips ?? [];
+  const subtitleClips = timeline?.tracks?.find((t) => t.type === 'subtitle')?.clips ?? [];
+  const hasSubtitleClips = subtitleClips.length > 0;
   const canCopy = videoClips.length === 1 && preset === 'source' && !isAudioOnly;
 
   const handleSelectDir = async () => {
@@ -70,10 +72,12 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     setExporting(true);
     setProgress(0);
     setStatusText('exporting');
+    setExportStatus('running');
     try {
       const resultPath = await exportVideo({ format: ext, codec, outputPath });
       setProgress(100);
       setStatusText('success');
+      setExportStatus('success');
       setExporting(false);
       if (resultPath) {
         const api = window.electronAPI;
@@ -83,7 +87,8 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         }
       }
     } catch (e: any) {
-      setStatusText('failed');
+      setStatusText(e.message || '导出失败');
+      setExportStatus('failed');
       setExporting(false);
     }
   };
@@ -163,8 +168,12 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         targetVersion: 'jianying-windows-5.9',
       });
 
-      const skillRoot = settingsStore.integration.cliSkillPath || 'E:\\AiProject\\skills\\jianying';
-      const pythonPath = settingsStore.pythonPath || 'python';
+      const skillRoot = settingsStore.integration.cliSkillPath;
+      if (!skillRoot) {
+        markFailed(task.id, '请在 设置 → 集成 中配置 CLI/Skill 路径后再导出');
+        return;
+      }
+      const pythonPath = settingsStore.integration.pythonEnvPath || settingsStore.pythonPath || 'python';
 
       const script = generateJyProjectScript({
         model: compileResult.model,
@@ -223,6 +232,49 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     } else {
       toggleExport();
     }
+  };
+
+  const getLatestExportTask = () => {
+    const tasks = useTaskStore.getState().getAllTasks();
+    return [...tasks].reverse().find((task) => (
+      task.type === 'export_video' ||
+      task.type === 'export_audio' ||
+      task.type === 'export.jianying_draft'
+    ));
+  };
+
+  const buildExportErrorText = () => {
+    const lastExport = getLatestExportTask();
+    return [
+      'AIEdit 导出失败',
+      `状态: ${exportStatus}`,
+      `错误: ${statusText || lastExport?.error || '未知错误'}`,
+      lastExport ? `任务: ${lastExport.id}` : '任务: 未记录',
+      '日志:',
+      ...((lastExport?.logs ?? []).slice(-30)),
+    ].join('\n');
+  };
+
+  const handleCopyExportError = async () => {
+    await navigator.clipboard.writeText(buildExportErrorText()).catch(() => {});
+  };
+
+  const handleExportDiagnosticFromFailure = async () => {
+    const api = window.electronAPI;
+    if (!api?.exportDiagnosticLog) return;
+    const snapshot = {
+      appVersion: await api.getAppVersion?.() ?? '1.0.0-preview.1',
+      settingsSnapshot: useSettingsStore.getState().integration,
+      dependencyChecks: useSettingsStore.getState().integration.dependencyChecks,
+      recentExportError: buildExportErrorText(),
+    };
+    const result = await api.exportDiagnosticLog(snapshot);
+    if (result) await api.openPath(result);
+  };
+
+  const handleOpenIntegrationSettings = () => {
+    useUIStore.getState().setSettingsTab('integration');
+    useUIStore.getState().setCurrentView('settings');
   };
 
   const handleBatchExport = async () => {
@@ -343,6 +395,13 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
               <option value="source">源质量</option>
             </select>
           </SettingsRow>
+          {!isAudioOnly && hasSubtitleClips && (
+            <SettingsRow label="字幕">
+              <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>
+                字幕已在时间线中，可随剪映草稿/Debug 包导出；当前 MP4 导出暂不烧录字幕。
+              </div>
+            </SettingsRow>
+          )}
         </>
       )}
     </>
@@ -359,21 +418,15 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         </div>
       )}
       {exportStatus === 'failed' && (
-        <div style={{ marginTop: 8 }}>
-          <button className="btn" onClick={() => {
-            const tasks = useTaskStore.getState().getAllTasks();
-            const lastExport = tasks.find((t) => t.type === 'export_video' || t.type === 'export_audio');
-            if (lastExport) {
-              const logText = [
-                `任务: ${lastExport.id}`,
-                `状态: ${lastExport.status}`,
-                `错误: ${lastExport.error || '无'}`,
-                `日志:`,
-                ...(lastExport.logs || []),
-              ].join('\n');
-              navigator.clipboard.writeText(logText).catch(() => {});
-            }
-          }}>复制日志</button>
+        <div style={{ marginTop: 10, padding: 12, border: '1px solid #fecaca', borderRadius: 8, background: '#fef2f2', color: '#7f1d1d', fontSize: 12, lineHeight: 1.6 }}>
+          <p style={{ fontWeight: 700, marginBottom: 4 }}>导出没有完成</p>
+          <p>可能原因：FFmpeg/Python/剪映路径未配置、素材路径失效、编码器不可用，或输出目录不可写。</p>
+          <p>建议：先复制错误信息，再到“设置 → 集成”执行一键检测；如果要反馈问题，请导出诊断包，不要填写 API Key。</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+            <button className="btn" onClick={handleCopyExportError}>复制错误信息</button>
+            <button className="btn" onClick={handleExportDiagnosticFromFailure}>导出诊断包</button>
+            <button className="btn" onClick={handleOpenIntegrationSettings}>打开集成设置</button>
+          </div>
         </div>
       )}
     </>

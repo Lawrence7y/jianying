@@ -15,7 +15,10 @@ import { generateJyProjectScript } from '@core/exporters/jianying/skillAdapter';
 import { useProjectStore } from './projectStore';
 import { useUIStore } from './uiStore';
 import { useTimelineStore } from './timelineStore';
-import { deleteClip, trimClip } from '@core/timeline-model';
+import { useSettingsStore } from './settingsStore';
+import { addClipsFromSegments, deleteClip, trimClip } from '@core/timeline-model';
+import type { TimelinePatch } from '@core/timeline-model';
+import type { SelectedSegment } from '@core/project-model/projectTypes';
 
 type AiMode = 'idle' | 'planning' | 'plan_ready' | 'executing' | 'done' | 'error';
 
@@ -100,6 +103,11 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   confirmPlan: () => {
     const { currentPlan } = get();
     if (!currentPlan || currentPlan.status !== 'ready') return;
+    if (currentPlan.commands.length === 0 && currentPlan.generatedText) {
+      addTrace(currentPlan.id, 'executor', 'generated text suggestions shown without project mutation');
+      set({ mode: 'done', lastError: null });
+      return;
+    }
     if (currentPlan.requiresDoubleConfirm) { /* shown in UI */ }
     set({ mode: 'executing' });
 
@@ -113,25 +121,49 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
       addTrace(currentPlan.id, 'history', 'before snapshot saved');
     }
 
-    const executor = createCommandExecutor(
-      (ids) => { useUIStore.getState().setSelectedTranscriptIds(ids); },
-      (mediaId, sourceIn, sourceOut, timelineIn, text, ids) => {
+    const executor = createCommandExecutor({
+      onSelectTranscript: (ids) => {
+        useUIStore.getState().setSelectedTranscriptIds(ids);
+      },
+      onAddSegmentsToTimeline: (segments: SelectedSegment[]) => {
+        const tl = ps.getTimeline();
+        if (!tl || segments.length === 0) return;
+        useUIStore.getState().setSelectedSegments(segments);
+        const before = JSON.parse(JSON.stringify(tl));
+        const result = addClipsFromSegments(tl, segments, 'track_video_main', {
+          order: 'selection',
+          mergeGapSec: 0.5,
+          createSubtitleClips: true,
+        });
+        const patch: TimelinePatch = {
+          id: `patch_ai_${Date.now().toString(36)}`,
+          description: `AI rough cut added ${result.addedClipCount} clips`,
+          before,
+          after: result.timeline,
+          createdAt: new Date().toISOString(),
+        };
+        ps.applyPatch(patch);
+      },
+      onAddClipFromTranscript: (mediaId, sourceIn, sourceOut, timelineIn, text, ids) => {
         useTimelineStore.getState().addClipFromTranscript(mediaId, 'track_video_main', sourceIn, sourceOut, timelineIn, text, ids);
       },
-      (clipIds) => {
+      onDeleteClip: (clipIds) => {
         const tl = ps.getTimeline();
         if (!tl) return;
         const result = deleteClip(tl, { clipIds });
         ps.applyPatch(result.patch);
       },
-      (clipId, timelineOut) => {
+      onTrimClip: (clipId, timelineOut) => {
         const tl = ps.getTimeline();
         if (!tl) return;
         const result = trimClip(tl, { clipId, timelineOut, mode: 'right' });
         ps.applyPatch(result.patch);
       },
-      async () => { const { exportVideo } = await import('../services/exportService'); await exportVideo({ format: 'mp4' }); },
-      async () => {
+      onExportVideo: async () => {
+        const { exportVideo } = await import('../services/exportService');
+        await exportVideo({ format: 'mp4' });
+      },
+      onExportJianying: async () => {
         // Jianying Skill/JyProject export via LLM plan
         const pf = ps.projectFile;
         if (!pf) throw new Error('No project file');
@@ -142,11 +174,14 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
           includeSubtitles: true,
           targetVersion: 'jianying-windows-5.9',
         });
-        const skillRoot = 'E:\\AiProject\\skills\\jianying';
+        const settings = useSettingsStore.getState();
+        const skillRoot = settings.integration.cliSkillPath;
+        if (!skillRoot) throw new Error('CLI/Skill 路径未配置，请在设置 → 集成中配置');
+        const pythonPath = settings.integration.pythonEnvPath || settings.pythonPath || 'python';
         const script = generateJyProjectScript({
           model: compileResult.model,
           skillRoot,
-          pythonPath: 'python',
+          pythonPath,
           width: pf.project.width || 1920,
           height: pf.project.height || 1080,
         });
@@ -154,12 +189,12 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
         if (!api) throw new Error('electronAPI not available');
         const result = await api.jianyingExport({
           script,
-          pythonPath: 'python',
+          pythonPath,
           draftName: compileResult.model.name || 'aiedit_draft',
         });
         if (!result.success) throw new Error(result.stderr || result.error || 'Jianying export failed');
       },
-    );
+    });
 
     const context: CommandContext = {
       projectId: ps.projectFile?.project.id ?? '',
@@ -192,12 +227,8 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
         return;
       }
 
-      // Success — save after snapshot for undo
-      const afterTimeline = ps.getTimeline();
-      if (afterTimeline) {
-        saveSnapshot(afterTimeline, useUIStore.getState().selectedTranscriptIds);
-        addTrace(currentPlan.id, 'history', 'after snapshot saved for undo');
-      }
+      // Keep the pre-execution snapshot so undo rolls back the AI mutation.
+      addTrace(currentPlan.id, 'history', 'before snapshot retained for undo');
       ps.markDirty();
       set({ mode: 'done', lastError: null });
     })();

@@ -142,7 +142,8 @@ export default function FirstLaunchWizard() {
       await api.saveSettings({
         ...existing,
         firstLaunchDone: true,
-        firstLaunchVersion: '0.3.1',
+        firstLaunchVersion: '1.0.0-preview.1',
+        cachePath: cacheDir || (existing as any)?.cachePath,
         integration: {
           ...(existing as any)?.integration,
           llmBaseUrl: llmBaseUrl || (existing as any)?.integration?.llmBaseUrl,
@@ -178,7 +179,7 @@ export default function FirstLaunchWizard() {
     setTestResult(null);
     try {
       const result = await api.testLLMConnection();
-      setTestResult(result?.ok ? '✅ 连接成功' : `❌ ${result?.error || '连接失败'}`);
+      setTestResult((result?.success || result?.ok) ? '✅ 连接成功' : `❌ ${result?.error || '连接失败'}`);
     } catch {
       setTestResult('❌ 连接异常');
     }

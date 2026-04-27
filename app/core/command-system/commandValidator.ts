@@ -30,7 +30,7 @@ export function validateCommand(command: AiCommandEnvelope, context: CommandCont
   const payload = command.payload as Record<string, unknown>;
 
   // mediaId 引用
-  if (typeof payload.mediaId === 'string') {
+  if (typeof payload.mediaId === 'string' && payload.mediaId.length > 0) {
     const mediaExists = context.media.some((m) => m.id === payload.mediaId);
     if (!mediaExists) errors.push(`Media not found: ${payload.mediaId}`);
   }
@@ -63,6 +63,16 @@ export function validateCommand(command: AiCommandEnvelope, context: CommandCont
   if (typeof payload.transcriptDocumentId === 'string') {
     const transcriptExists = context.transcripts.some((t) => t.id === payload.transcriptDocumentId);
     if (!transcriptExists) errors.push(`Transcript not found: ${payload.transcriptDocumentId}`);
+  }
+  if (Array.isArray(payload.transcriptSegmentIds)) {
+    const allSegmentIds = new Set(
+      context.transcripts.flatMap((transcript) => transcript.segments.map((segment) => segment.id)),
+    );
+    for (const segmentId of payload.transcriptSegmentIds as string[]) {
+      if (!allSegmentIds.has(segmentId)) {
+        errors.push(`Transcript segment not found: ${segmentId}`);
+      }
+    }
   }
 
   // 4. 时间范围检查 (trim, split)

@@ -10,6 +10,8 @@ import type {
   SplitClipInput,
   MoveClipInput,
   DeleteClipInput,
+  UpdateSubtitleClipInput,
+  UpdateAudioClipInput,
   TimelinePatch,
 } from './types';
 
@@ -42,6 +44,24 @@ function findClip(timeline: Timeline, clipId: string): { track: Track; clip: Cli
     if (clip) return { track, clip };
   }
   return undefined;
+}
+
+function isMediaClip(clip: Clip): clip is MediaClip {
+  return clip.type === 'video' || clip.type === 'audio' || clip.type === 'image';
+}
+
+function assertMediaClipDurationsMatch(clip: MediaClip, context: string): void {
+  if (clip.speed <= 0) {
+    throw new Error(`${context}: invalid speed ${clip.speed} for clip ${clip.id}`);
+  }
+
+  const timelineDuration = clip.timelineOut - clip.timelineIn;
+  const sourceDuration = (clip.sourceOut - clip.sourceIn) / clip.speed;
+  if (Math.abs(timelineDuration - sourceDuration) > 0.001) {
+    throw new Error(
+      `${context}: timeline duration ${timelineDuration} does not match source duration ${sourceDuration} for clip ${clip.id}`,
+    );
+  }
 }
 
 function recalcDuration(timeline: Timeline): void {
@@ -120,7 +140,11 @@ export function trimClip(timeline: Timeline, input: TrimClipInput): { timeline: 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
 
-  const clip = found.clip as MediaClip;
+  if (!isMediaClip(found.clip)) {
+    throw new Error(`Invalid trim: clip ${input.clipId} is not a media clip`);
+  }
+
+  const clip = found.clip;
   const { mode } = input;
 
   if (mode === 'left' || mode === 'both') {
@@ -131,6 +155,14 @@ export function trimClip(timeline: Timeline, input: TrimClipInput): { timeline: 
     if (input.sourceOut !== undefined) clip.sourceOut = input.sourceOut;
     if (input.timelineOut !== undefined) clip.timelineOut = input.timelineOut;
   }
+
+  if (clip.timelineIn < 0 || clip.timelineOut <= clip.timelineIn) {
+    throw new Error(`Invalid trim: timeline range [${clip.timelineIn}, ${clip.timelineOut}] for clip ${input.clipId}`);
+  }
+  if (clip.sourceIn < 0 || clip.sourceOut <= clip.sourceIn) {
+    throw new Error(`Invalid trim: source range [${clip.sourceIn}, ${clip.sourceOut}] for clip ${input.clipId}`);
+  }
+  assertMediaClipDurationsMatch(clip, 'Invalid trim');
 
   timeline2.version += 1;
   timeline2.updatedAt = new Date().toISOString();
@@ -257,6 +289,78 @@ export function deleteClip(timeline: Timeline, input: DeleteClipInput): { timeli
   const patch: TimelinePatch = {
     id: nextPatchId(),
     description: `删除片段 ${input.clipIds.join(', ')}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── updateSubtitleClip ───────────────────────────────────────────────
+
+export function updateSubtitleClip(
+  timeline: Timeline,
+  input: UpdateSubtitleClipInput,
+): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const found = findClip(timeline2, input.clipId);
+  if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  if (found.clip.type !== 'subtitle') {
+    throw new Error(`Clip ${input.clipId} is not a subtitle clip`);
+  }
+
+  const text = input.text.trim();
+  if (!text) throw new Error('Subtitle text cannot be empty');
+
+  found.clip.text = text;
+  if (input.style) found.clip.style = { ...(found.clip.style ?? {}), ...input.style };
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `Update subtitle ${input.clipId}`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── updateAudioClip ─────────────────────────────────────────────────
+
+export function updateAudioClip(
+  timeline: Timeline,
+  input: UpdateAudioClipInput,
+): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const found = findClip(timeline2, input.clipId);
+  if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  if (found.clip.type !== 'audio') {
+    throw new Error(`Clip ${input.clipId} is not an audio clip`);
+  }
+
+  if (input.volume !== undefined) {
+    if (input.volume < 0 || input.volume > 2) {
+      throw new Error('Audio volume must be between 0 and 2');
+    }
+    found.clip.volume = input.volume;
+  }
+  if (input.disabled !== undefined) found.clip.disabled = input.disabled;
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `Update audio ${input.clipId}`,
     before,
     after: cloneTimeline(timeline2),
     createdAt: new Date().toISOString(),

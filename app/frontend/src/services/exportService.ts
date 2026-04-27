@@ -17,6 +17,7 @@ interface FFmpegExportSegment {
   mediaPath: string; sourceIn: number; sourceOut: number;
   timelineIn: number; timelineOut: number;
   hasAudio?: boolean;
+  volume?: number;
 }
 interface FFmpegExportPlan {
   segments: FFmpegExportSegment[]; width: number; height: number; fps: number;
@@ -42,16 +43,32 @@ function getTimelineMediaClips(timeline: Timeline): MediaClip[] {
   return clips;
 }
 
-function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath: string, options?: ExportOptions): FFmpegExportPlan {
+function getTimelineVisualMediaClips(timeline: Timeline): MediaClip[] {
+  const clips: MediaClip[] = [];
+  for (const track of timeline.tracks) {
+    if (track.type !== 'video' && track.type !== 'image') continue;
+    if (track.muted) continue;
+    for (const clip of track.clips) {
+      if (clip.type !== 'subtitle' && !clip.disabled) {
+        clips.push(clip as MediaClip);
+      }
+    }
+  }
+  return clips;
+}
+
+export function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath: string, options?: ExportOptions): FFmpegExportPlan {
   const mediaMap = new Map(media.map((m) => [m.id, m]));
   const segments: FFmpegExportSegment[] = [];
   const audioSegments: FFmpegExportSegment[] = [];
   const isAudioOnly = options?.format === 'mp3' || options?.format === 'wav';
 
   for (const track of timeline.tracks) {
+    if (track.muted) continue;
     if (isAudioOnly && track.type === 'subtitle') continue;
     for (const clip of track.clips) {
       if (clip.type === 'subtitle') continue;
+      if (clip.disabled) continue;
       const mc = clip as MediaClip;
       const asset = mediaMap.get(mc.mediaId);
       if (!asset) continue;
@@ -60,6 +77,7 @@ function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath: string
         mediaPath: asset.path, sourceIn: mc.sourceIn, sourceOut: mc.sourceOut,
         timelineIn: mc.timelineIn, timelineOut: mc.timelineOut,
         hasAudio,
+        volume: mc.volume ?? 1,
       };
       if (isAudioOnly || track.type === 'audio' || track.type === 'bgm') audioSegments.push(seg);
       if (!isAudioOnly && (track.type === 'video' || track.type === 'image')) segments.push(seg);
@@ -68,7 +86,7 @@ function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath: string
   segments.sort((a, b) => a.timelineIn - b.timelineIn);
   audioSegments.sort((a, b) => a.timelineIn - b.timelineIn);
 
-  const multiMedia = getUniqueMediaIds(getTimelineMediaClips(timeline)) > 1;
+  const multiMedia = getUniqueMediaIds(getTimelineVisualMediaClips(timeline)) > 1;
 
   return {
     segments: isAudioOnly ? audioSegments : segments,
@@ -108,7 +126,7 @@ export async function exportVideo(options?: ExportOptions): Promise<string | nul
   });
 
   if (plan.multiMedia) {
-    const uniqueCount = getUniqueMediaIds(getTimelineMediaClips(pf.timeline));
+    const uniqueCount = getUniqueMediaIds(getTimelineVisualMediaClips(pf.timeline));
     taskStore.appendLog(task.id, `检测到多素材 (${plan.segments.length} 个片段，${uniqueCount} 个素材源)`);
     if (options?.codec === 'copy') {
       taskStore.markFailed(task.id, '多素材导出不支持 codec=copy，请使用 h264');

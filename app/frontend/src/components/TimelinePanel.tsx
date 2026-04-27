@@ -4,8 +4,15 @@ import { useUIStore } from '../store/uiStore';
 import { useProjectStore } from '../store/projectStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { getThumbnail } from '../services/backendClient';
-import { clipAtTime, moveClip } from '@core/timeline-model';
-import type { Clip, MediaClip } from '@core/timeline-model';
+import {
+  clampLeftTrimTimelineIn,
+  clampRightTrimTimelineOut,
+  sourceInForLeftTrim,
+  sourceOutForRightTrim,
+  type TrimBoundsInput,
+} from './timeline/timelineEditMath';
+import { clipAtTime, deleteClip, moveClip, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
+import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
 
 const BASE_TRACK_HEIGHTS: Record<string, number> = {
@@ -16,12 +23,6 @@ const BASE_TRACK_HEIGHTS: Record<string, number> = {
   image: 40,
 };
 
-function getTrackHeightScale(mode: string): number {
-  if (mode === 'small') return 0.75;
-  if (mode === 'large') return 1.5;
-  return 1;
-}
-
 const TRACK_COLORS: Record<string, string> = {
   video: '#e03a3a',
   audio: '#3b82f6',
@@ -30,15 +31,43 @@ const TRACK_COLORS: Record<string, string> = {
   image: '#f59e0b',
 };
 
-/** Generate a consistent hue for each mediaId so different clips are visually distinct. */
+const LABEL_WIDTH = 80;
+const RULER_HEIGHT = 24;
+
+type TimelineInteractionMode = 'move' | 'trim-left' | 'trim-right';
+
+interface InteractionState {
+  mode: TimelineInteractionMode;
+  clipId: string;
+  trackId: string;
+  startMouseX: number;
+  startTimelineIn: number;
+  startTimelineOut: number;
+  startSourceIn?: number;
+  startSourceOut?: number;
+  speed: number;
+  currentTimelineIn: number;
+  currentTimelineOut: number;
+  duration: number;
+}
+
+interface TimelineHit {
+  clip: Clip;
+  trackId: string;
+  edge: 'left' | 'right' | 'body';
+}
+
+function getTrackHeightScale(mode: string): number {
+  if (mode === 'small') return 0.75;
+  if (mode === 'large') return 1.5;
+  return 1;
+}
+
 function mediaHue(mediaId: string): number {
   let hash = 0;
   for (let i = 0; i < mediaId.length; i++) hash = mediaId.charCodeAt(i) + ((hash << 5) - hash);
   return Math.abs(hash) % 360;
 }
-
-const LABEL_WIDTH = 80;
-const RULER_HEIGHT = 24;
 
 function formatRuler(secs: number): string {
   const m = Math.floor(secs / 60);
@@ -47,55 +76,87 @@ function formatRuler(secs: number): string {
 }
 
 function getClipLabel(clip: Clip, media: MediaAsset[]): string {
-  if (clip.type === 'subtitle') {
-    const text = 'text' in clip ? (clip as { text: string }).text : '';
-    return text.slice(0, 15);
-  }
-  const mediaClip = clip as MediaClip;
-  const source = media.find((m) => m.id === mediaClip.mediaId);
+  if (clip.type === 'subtitle') return clip.text.slice(0, 15);
+  const source = media.find((m) => m.id === clip.mediaId);
   const prefix = source ? source.name : '未知素材';
-  const text = mediaClip.name || '';
-  const display = `${prefix} — ${text.slice(0, 15)}`;
-  return display.length > 30 ? display.slice(0, 27) + '...' : display;
+  const text = clip.name || '';
+  const display = `${prefix} - ${text.slice(0, 15)}`;
+  return display.length > 30 ? `${display.slice(0, 27)}...` : display;
 }
 
 function getClipTooltip(clip: Clip, media: MediaAsset[]): string {
-  if (clip.type === 'subtitle') {
-    const text = 'text' in clip ? (clip as { text: string }).text : '';
-    return text;
-  }
-  const mediaClip = clip as MediaClip;
-  const source = media.find((m) => m.id === mediaClip.mediaId);
+  if (clip.type === 'subtitle') return clip.text;
+  const source = media.find((m) => m.id === clip.mediaId);
   const fileName = source ? source.name : '未知素材';
-  const timeRange = `${mediaClip.sourceIn.toFixed(1)}s - ${mediaClip.sourceOut.toFixed(1)}s`;
-  return `${fileName}\n时间: ${timeRange}\n${mediaClip.name || ''}`;
+  const timeRange = `${clip.sourceIn.toFixed(1)}s - ${clip.sourceOut.toFixed(1)}s`;
+  return `${fileName}\n时间: ${timeRange}\n${clip.name || ''}`;
 }
 
-interface DragState {
-  active: boolean;
-  clipId: string;
-  trackId: string;
-  startMouseX: number;
-  startTimelineIn: number;
-  currentTime: number;
-  duration: number;
+function snapTime(value: number, candidates: number[], threshold = 0.3): number {
+  for (const candidate of candidates) {
+    if (Math.abs(value - candidate) <= threshold) return candidate;
+  }
+  return value;
+}
+
+function collectSnapCandidates(timeline: Timeline, excludeClipId: string | null, playhead: number): number[] {
+  const candidates = new Set<number>([0, playhead]);
+  for (const track of timeline.tracks) {
+    for (const clip of track.clips) {
+      if (clip.id === excludeClipId) continue;
+      candidates.add(clip.timelineIn);
+      candidates.add(clip.timelineOut);
+    }
+  }
+  return Array.from(candidates).sort((a, b) => a - b);
+}
+
+function isEditableTextTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable;
+}
+
+function clearSelectionIfMissing(): void {
+  const selected = useTimelineStore.getState().selectedClipId;
+  if (!selected) return;
+  const tlAfter = useProjectStore.getState().getTimeline();
+  const stillExists = !!tlAfter?.tracks.some((track) => track.clips.some((clip) => clip.id === selected));
+  if (!stillExists) useTimelineStore.getState().setSelectedClip(null);
+}
+
+function trimBoundsFromInteraction(interaction: InteractionState): TrimBoundsInput {
+  return {
+    startTimelineIn: interaction.startTimelineIn,
+    startTimelineOut: interaction.startTimelineOut,
+    startSourceIn: interaction.startSourceIn ?? 0,
+    startSourceOut: interaction.startSourceOut ?? 0,
+    speed: interaction.speed,
+    minTimeline: 0,
+  };
 }
 
 export default function TimelinePanel() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const suppressNextClickRef = useRef(false);
   const timeline = useTimelineStore((s) => s.getTimeline());
   const playhead = useTimelineStore((s) => s.playhead);
   const zoom = useTimelineStore((s) => s.zoom);
   const setZoom = useTimelineStore((s) => s.setZoom);
+  const selectedClipId = useTimelineStore((s) => s.selectedClipId);
+  const setSelectedClip = useTimelineStore((s) => s.setSelectedClip);
+  const requestSeek = useTimelineStore((s) => s.requestSeek);
   const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
   const projectFile = useProjectStore((s) => s.projectFile);
-  const requestSeek = useTimelineStore((s) => s.requestSeek);
+  const undoRedo = useProjectStore((s) => s.undoRedo);
+  const undoAction = useProjectStore((s) => s.undoAction);
+  const redoAction = useProjectStore((s) => s.redoAction);
 
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const media = projectFile?.media ?? [];
+  const [interaction, setInteraction] = useState<InteractionState | null>(null);
 
+  const media = projectFile?.media ?? [];
   const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
   const snapEnabled = useSettingsStore((s) => s.timeline.snap);
   const defaultTrackHeight = useSettingsStore((s) => s.timeline.defaultTrackHeight);
@@ -104,14 +165,16 @@ export default function TimelinePanel() {
   const showSubtitleTrack = useSettingsStore((s) => s.timeline.showSubtitleTrack);
   const playheadFollow = useSettingsStore((s) => s.timeline.playheadFollow);
 
-  // Thumbnail cache (memory + localStorage base64 persistence)
+  const canUndoTimeline = (undoRedo?.undoStack.length ?? 0) > 0;
+  const canRedoTimeline = (undoRedo?.redoStack.length ?? 0) > 0;
+  const totalSecs = Math.max((timeline?.duration ?? 0) + 5, 30);
+  const canvasMinWidth = Math.max(800, LABEL_WIDTH + totalSecs * zoom + 80);
+
   const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
   const [thumbnailVersion, setThumbnailVersion] = useState(0);
-
   const THUMB_CACHE_KEY = 'aiedit_thumbnail_cache_v1';
-  const THUMB_CACHE_MAX = 50; // max entries to keep in localStorage
+  const THUMB_CACHE_MAX = 50;
 
-  // Load persisted thumbnails from localStorage on mount
   useEffect(() => {
     try {
       const raw = localStorage.getItem(THUMB_CACHE_KEY);
@@ -126,11 +189,10 @@ export default function TimelinePanel() {
         img.src = e.base64;
       }
     } catch {
-      // ignore parse errors
+      // Ignore corrupt thumbnail cache entries.
     }
   }, []);
 
-  // Preload thumbnails for video clips
   useEffect(() => {
     if (!timeline) return;
     const videoTrack = timeline.tracks.find((t) => t.type === 'video');
@@ -138,12 +200,10 @@ export default function TimelinePanel() {
 
     const toLoad: { mediaId: string; path: string; sourceIn: number }[] = [];
     for (const clip of videoTrack.clips) {
-      const mc = clip as MediaClip;
-      if (thumbnailCache.current.has(mc.mediaId)) continue;
-      const asset = media.find((m) => m.id === mc.mediaId);
-      if (asset && !asset.missing) {
-        toLoad.push({ mediaId: mc.mediaId, path: asset.path, sourceIn: mc.sourceIn });
-      }
+      if (!('mediaId' in clip)) continue;
+      if (thumbnailCache.current.has(clip.mediaId)) continue;
+      const asset = media.find((m) => m.id === clip.mediaId);
+      if (asset && !asset.missing) toLoad.push({ mediaId: clip.mediaId, path: asset.path, sourceIn: clip.sourceIn });
     }
 
     let cancelled = false;
@@ -157,7 +217,6 @@ export default function TimelinePanel() {
           if (cancelled) return;
           thumbnailCache.current.set(item.mediaId, img);
           setThumbnailVersion((v) => v + 1);
-          // Persist base64 to localStorage (limit to recent 50)
           try {
             fetch(url)
               .then((r) => r.blob())
@@ -177,15 +236,27 @@ export default function TimelinePanel() {
               })
               .catch(() => {});
           } catch {
-            // ignore persistence errors
+            // Ignore persistence errors; thumbnails are an optimization only.
           }
         };
         img.src = url;
       }).catch(() => {});
     }
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [timeline, media]);
+
+  const getVisibleTracks = useCallback((tl: Timeline) => {
+    return tl.tracks.filter((track) => {
+      if (!track.visible) return false;
+      if (track.type === 'video' && !showVideoTrack) return false;
+      if (track.type === 'audio' && !showAudioTrack) return false;
+      if (track.type === 'subtitle' && !showSubtitleTrack) return false;
+      return true;
+    });
+  }, [showVideoTrack, showAudioTrack, showSubtitleTrack]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -202,21 +273,12 @@ export default function TimelinePanel() {
 
     const width = rect.width;
     const height = rect.height;
+    const heightScale = getTrackHeightScale(defaultTrackHeight);
+    const trackHeight = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
+    const trackList = getVisibleTracks(timeline);
 
     ctx.clearRect(0, 0, width, height);
 
-    const heightScale = getTrackHeightScale(defaultTrackHeight);
-    const trackHeight = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
-    const trackList = timeline.tracks.filter((t) => {
-      if (!t.visible) return false;
-      if (t.type === 'video' && !showVideoTrack) return false;
-      if (t.type === 'audio' && !showAudioTrack) return false;
-      if (t.type === 'subtitle' && !showSubtitleTrack) return false;
-      return true;
-    });
-    let y = RULER_HEIGHT;
-
-    // Ruler
     ctx.fillStyle = '#f8f9fa';
     ctx.fillRect(LABEL_WIDTH, 0, width - LABEL_WIDTH, RULER_HEIGHT);
     ctx.strokeStyle = '#e5e7eb';
@@ -228,7 +290,6 @@ export default function TimelinePanel() {
 
     ctx.fillStyle = '#6b7280';
     ctx.font = '10px sans-serif';
-    const totalSecs = Math.max(timeline.duration + 5, 30);
     for (let t = 0; t <= totalSecs; t += 5) {
       const x = LABEL_WIDTH + t * zoom;
       if (x > width) break;
@@ -239,47 +300,42 @@ export default function TimelinePanel() {
       ctx.stroke();
     }
 
-    // Tracks
+    let y = RULER_HEIGHT;
     for (const track of trackList) {
       const th = trackHeight(track.type);
 
-        // Track label
-        ctx.fillStyle = '#f8f9fa';
-        ctx.fillRect(0, y, LABEL_WIDTH, th);
+      ctx.fillStyle = '#f8f9fa';
+      ctx.fillRect(0, y, LABEL_WIDTH, th);
       ctx.strokeStyle = '#e5e7eb';
       ctx.strokeRect(0, y, LABEL_WIDTH, th);
       ctx.fillStyle = '#1a1a2e';
       ctx.font = '11px sans-serif';
       ctx.fillText(track.name, 8, y + th / 2 + 4);
 
-      // Track background
       ctx.fillStyle = '#fafbfc';
       ctx.fillRect(LABEL_WIDTH, y, width - LABEL_WIDTH, th);
       ctx.strokeStyle = '#eee';
       ctx.strokeRect(LABEL_WIDTH, y, width - LABEL_WIDTH, th);
 
-      // Clips on track
       for (const clip of track.clips) {
-        if (drag?.active && drag.clipId === clip.id) continue; // skip original, draw ghost below
+        if (interaction && interaction.clipId === clip.id) continue;
+
         const cx = LABEL_WIDTH + clip.timelineIn * zoom;
         const cw = (clip.timelineOut - clip.timelineIn) * zoom;
         let color = TRACK_COLORS[track.type] || '#999';
-
-        const isMediaClip = 'mediaId' in clip;
         let isMissing = false;
-        if (isMediaClip) {
-          const mc = clip as MediaClip;
-          const asset = media.find((m) => m.id === mc.mediaId);
+
+        if ('mediaId' in clip) {
+          const asset = media.find((m) => m.id === clip.mediaId);
           if (asset?.missing) {
             isMissing = true;
             color = '#E60012';
           } else if (track.type === 'video') {
-            color = `hsl(${mediaHue(mc.mediaId)}, 70%, 45%)`;
+            color = `hsl(${mediaHue(clip.mediaId)}, 70%, 45%)`;
           }
         }
 
-        // Draw thumbnail if available for video clips
-        const thumb = isMediaClip ? thumbnailCache.current.get((clip as MediaClip).mediaId) : undefined;
+        const thumb = 'mediaId' in clip ? thumbnailCache.current.get(clip.mediaId) : undefined;
         if (thumb && track.type === 'video' && !isMissing && cw > 20) {
           ctx.drawImage(thumb, cx, y + 4, cw, th - 8);
         } else {
@@ -293,36 +349,36 @@ export default function TimelinePanel() {
         ctx.lineWidth = isMissing ? 2 : 1;
         ctx.strokeRect(cx, y + 4, cw, th - 8);
 
-        const clipLabel = getClipLabel(clip, media);
-        if (clip.type === 'subtitle') {
-          ctx.fillStyle = isMissing ? '#E60012' : '#fff';
-          ctx.font = '10px sans-serif';
-          ctx.fillText(clipLabel.slice(0, Math.max(1, cw / 12)), cx + 4, y + th / 2 + 4);
-        } else {
-          ctx.fillStyle = isMissing ? '#E60012' : '#fff';
-          ctx.font = '9px sans-serif';
-          const maxChars = Math.max(1, Math.floor(cw / 7));
-          ctx.fillText(clipLabel.slice(0, maxChars), cx + 4, y + th / 2 + 3);
-          if (isMissing) {
-            ctx.fillStyle = '#E60012';
-            ctx.font = '8px sans-serif';
-            ctx.fillText('素材不可用', cx + 4, y + th - 4);
-          }
+        if (clip.id === selectedClipId) {
+          ctx.save();
+          ctx.strokeStyle = '#00d5ff';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([3, 2]);
+          ctx.strokeRect(cx - 1, y + 3, cw + 2, th - 6);
+          ctx.restore();
+        }
+
+        ctx.fillStyle = isMissing ? '#E60012' : '#fff';
+        ctx.font = clip.type === 'subtitle' ? '10px sans-serif' : '9px sans-serif';
+        const maxChars = Math.max(1, Math.floor(cw / 7));
+        ctx.fillText(getClipLabel(clip, media).slice(0, maxChars), cx + 4, y + th / 2 + 3);
+        if (isMissing) {
+          ctx.fillStyle = '#E60012';
+          ctx.font = '8px sans-serif';
+          ctx.fillText('素材不可用', cx + 4, y + th - 4);
         }
       }
 
       y += th;
     }
 
-    // Drag ghost
-    if (drag?.active) {
-      const ghostX = LABEL_WIDTH + drag.currentTime * zoom;
-      const ghostW = drag.duration * zoom;
-      // find track Y
+    if (interaction) {
+      const ghostX = LABEL_WIDTH + interaction.currentTimelineIn * zoom;
+      const ghostW = (interaction.currentTimelineOut - interaction.currentTimelineIn) * zoom;
       let gy = RULER_HEIGHT;
-      for (const t of trackList) {
-        const th = trackHeight(t.type);
-        if (t.id === drag.trackId) {
+      for (const track of trackList) {
+        const th = trackHeight(track.type);
+        if (track.id === interaction.trackId) {
           ctx.setLineDash([4, 4]);
           ctx.strokeStyle = '#E60012';
           ctx.lineWidth = 2;
@@ -336,7 +392,6 @@ export default function TimelinePanel() {
       }
     }
 
-    // Playhead line
     const px = LABEL_WIDTH + playhead * zoom;
     ctx.strokeStyle = '#e03a3a';
     ctx.lineWidth = 2;
@@ -344,14 +399,23 @@ export default function TimelinePanel() {
     ctx.moveTo(px, 0);
     ctx.lineTo(px, height);
     ctx.stroke();
-
-  }, [timeline, playhead, zoom, media, drag, thumbnailVersion, defaultTrackHeight, showVideoTrack, showAudioTrack, showSubtitleTrack]);
+  }, [
+    timeline,
+    playhead,
+    zoom,
+    totalSecs,
+    media,
+    interaction,
+    selectedClipId,
+    thumbnailVersion,
+    defaultTrackHeight,
+    getVisibleTracks,
+  ]);
 
   useEffect(() => {
     draw();
   }, [draw]);
 
-  // Resize observer
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -360,7 +424,6 @@ export default function TimelinePanel() {
     return () => observer.disconnect();
   }, [draw]);
 
-  // Playhead auto-scroll
   useEffect(() => {
     if (playheadFollow === 'off') return;
     const container = containerRef.current;
@@ -368,7 +431,7 @@ export default function TimelinePanel() {
     const px = playhead * zoom;
     const scrollLeft = container.scrollLeft;
     const viewWidth = container.clientWidth;
-    const margin = 60; // px margin before scrolling
+    const margin = 60;
     if (px < scrollLeft + margin) {
       container.scrollLeft = Math.max(0, px - margin);
     } else if (px > scrollLeft + viewWidth - margin) {
@@ -376,20 +439,16 @@ export default function TimelinePanel() {
     }
   }, [playhead, zoom, playheadFollow]);
 
-  const findClipAtMouse = useCallback((clientX: number, clientY: number): { clip: Clip; trackId: string } | null => {
+  const findClipAtMouse = useCallback((clientX: number, clientY: number): TimelineHit | null => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect || !timeline) return null;
+
     const mouseX = clientX - rect.left;
     const mouseY = clientY - rect.top;
     const heightScale = getTrackHeightScale(defaultTrackHeight);
     const trackHeight = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
-    const trackList = timeline.tracks.filter((t) => {
-      if (!t.visible) return false;
-      if (t.type === 'video' && !showVideoTrack) return false;
-      if (t.type === 'audio' && !showAudioTrack) return false;
-      if (t.type === 'subtitle' && !showSubtitleTrack) return false;
-      return true;
-    });
+    const trackList = getVisibleTracks(timeline);
+
     let y = RULER_HEIGHT;
     for (const track of trackList) {
       const th = trackHeight(track.type);
@@ -398,31 +457,145 @@ export default function TimelinePanel() {
           const cx = LABEL_WIDTH + clip.timelineIn * zoom;
           const cw = (clip.timelineOut - clip.timelineIn) * zoom;
           if (mouseX >= cx && mouseX <= cx + cw) {
-            return { clip, trackId: track.id };
+            const edgePx = Math.min(8, Math.max(4, cw / 4));
+            const edge = mouseX <= cx + edgePx ? 'left' : mouseX >= cx + cw - edgePx ? 'right' : 'body';
+            return { clip, trackId: track.id, edge };
           }
         }
       }
       y += th;
     }
     return null;
-  }, [timeline, zoom]);
+  }, [timeline, zoom, defaultTrackHeight, getVisibleTracks]);
+
+  const applyTimelinePatch = useCallback((patch: TimelinePatch) => {
+    const store = useProjectStore.getState();
+    store.applyPatch(patch);
+    store.saveProject();
+  }, []);
+
+  const handleDeleteSelected = useCallback(() => {
+    const clipId = useTimelineStore.getState().selectedClipId;
+    if (!clipId) return;
+    const tl = useProjectStore.getState().getTimeline();
+    if (!tl) return;
+    try {
+      const result = deleteClip(tl, { clipIds: [clipId] });
+      applyTimelinePatch(result.patch);
+      useTimelineStore.getState().setSelectedClip(null);
+    } catch (e) {
+      console.error('Delete clip failed', e);
+    }
+  }, [applyTimelinePatch]);
+
+  const handleSplitSelected = useCallback(() => {
+    const clipId = useTimelineStore.getState().selectedClipId;
+    if (!clipId) return;
+    const tl = useProjectStore.getState().getTimeline();
+    if (!tl) return;
+    const found = tl.tracks.flatMap((track) => track.clips).find((clip) => clip.id === clipId);
+    if (!found || !('sourceIn' in found)) {
+      console.warn('Split clip skipped: selected clip is not a media clip');
+      return;
+    }
+    try {
+      const result = splitClip(tl, { clipId, time: useTimelineStore.getState().playhead });
+      applyTimelinePatch(result.patch);
+    } catch (e) {
+      console.error('Split clip failed', e);
+    }
+  }, [applyTimelinePatch]);
+
+  const handleUndoTimeline = useCallback(() => {
+    undoAction();
+    clearSelectionIfMissing();
+  }, [undoAction]);
+
+  const handleRedoTimeline = useCallback(() => {
+    redoAction();
+    clearSelectionIfMissing();
+  }, [redoAction]);
+
+  const handleZoomOut = useCallback(() => setZoom(zoom - 10), [setZoom, zoom]);
+  const handleZoomIn = useCallback(() => setZoom(zoom + 10), [setZoom, zoom]);
+  const handleZoomReset = useCallback(() => setZoom(50), [setZoom]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTextTarget(event.target)) return;
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) useProjectStore.getState().redoAction();
+        else useProjectStore.getState().undoAction();
+        clearSelectionIfMissing();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        useProjectStore.getState().redoAction();
+        clearSelectionIfMissing();
+        return;
+      }
+      if ((event.key === 's' || event.key === 'S') && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        handleSplitSelected();
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        handleDeleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleDeleteSelected, handleSplitSelected]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const hit = findClipAtMouse(e.clientX, e.clientY);
-    if (hit) {
-      const mc = hit.clip as MediaClip;
-      setDrag({
-        active: true,
+    suppressNextClickRef.current = false;
+    if (!hit) {
+      setSelectedClip(null);
+      return;
+    }
+
+    setSelectedClip(hit.clip.id);
+
+    if (hit.edge !== 'body' && 'sourceIn' in hit.clip && 'sourceOut' in hit.clip) {
+      setInteraction({
+        mode: hit.edge === 'left' ? 'trim-left' : 'trim-right',
         clipId: hit.clip.id,
         trackId: hit.trackId,
         startMouseX: e.clientX,
         startTimelineIn: hit.clip.timelineIn,
-        currentTime: hit.clip.timelineIn,
+        startTimelineOut: hit.clip.timelineOut,
+        startSourceIn: hit.clip.sourceIn,
+        startSourceOut: hit.clip.sourceOut,
+        speed: hit.clip.speed || 1,
+        currentTimelineIn: hit.clip.timelineIn,
+        currentTimelineOut: hit.clip.timelineOut,
+        duration: hit.clip.timelineOut - hit.clip.timelineIn,
+      });
+      if (canvasRef.current) canvasRef.current.style.cursor = hit.edge === 'left' ? 'w-resize' : 'e-resize';
+      return;
+    }
+
+    if (hit.edge === 'body') {
+      setInteraction({
+        mode: 'move',
+        clipId: hit.clip.id,
+        trackId: hit.trackId,
+        startMouseX: e.clientX,
+        startTimelineIn: hit.clip.timelineIn,
+        startTimelineOut: hit.clip.timelineOut,
+        speed: 'speed' in hit.clip ? hit.clip.speed || 1 : 1,
+        currentTimelineIn: hit.clip.timelineIn,
+        currentTimelineOut: hit.clip.timelineOut,
         duration: hit.clip.timelineOut - hit.clip.timelineIn,
       });
       if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
     }
-  }, [findClipAtMouse]);
+  }, [findClipAtMouse, setSelectedClip]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -432,85 +605,125 @@ export default function TimelinePanel() {
       return;
     }
 
-    // Drag handling
-    if (drag?.active) {
-      const deltaX = e.clientX - drag.startMouseX;
-      const deltaTime = deltaX / zoom;
-      let newTime = Math.max(0, drag.startTimelineIn + deltaTime);
-      if (snapEnabled && tl) {
-        const threshold = 0.3; // seconds
-        const candidates = new Set<number>([0]);
-        for (const tr of tl.tracks) {
-          for (const c of tr.clips) {
-            if (c.id !== drag.clipId) {
-              candidates.add(c.timelineIn);
-              candidates.add(c.timelineOut);
-            }
-          }
-        }
-        for (const t of candidates) {
-          if (Math.abs(newTime - t) < threshold) {
-            newTime = t;
-            break;
-          }
-        }
+    if (interaction?.mode === 'trim-left' || interaction?.mode === 'trim-right') {
+      suppressNextClickRef.current = true;
+      const deltaTime = (e.clientX - interaction.startMouseX) / zoom;
+      const candidates = snapEnabled ? collectSnapCandidates(tl, interaction.clipId, playhead) : [];
+      const bounds = trimBoundsFromInteraction(interaction);
+      if (interaction.mode === 'trim-left') {
+        let newIn = interaction.startTimelineIn + deltaTime;
+        if (snapEnabled) newIn = snapTime(newIn, candidates);
+        newIn = clampLeftTrimTimelineIn(newIn, bounds);
+        setInteraction({ ...interaction, currentTimelineIn: newIn });
+      } else {
+        let newOut = interaction.startTimelineOut + deltaTime;
+        if (snapEnabled) newOut = snapTime(newOut, candidates);
+        newOut = clampRightTrimTimelineOut(newOut, bounds);
+        setInteraction({ ...interaction, currentTimelineOut: newOut });
       }
-      setDrag({ ...drag, currentTime: newTime });
       return;
     }
 
-    // Hover / tooltip
+    if (interaction?.mode === 'move') {
+      suppressNextClickRef.current = true;
+      const deltaTime = (e.clientX - interaction.startMouseX) / zoom;
+      let newIn = Math.max(0, interaction.startTimelineIn + deltaTime);
+      if (snapEnabled) newIn = snapTime(newIn, collectSnapCandidates(tl, interaction.clipId, playhead));
+      setInteraction({
+        ...interaction,
+        currentTimelineIn: newIn,
+        currentTimelineOut: newIn + interaction.duration,
+      });
+      return;
+    }
+
     const x = e.clientX - rect.left - LABEL_WIDTH;
     if (x < 0) {
       setTooltip(null);
       return;
     }
+
     const time = Math.max(0, x / zoom);
     const result = clipAtTime(tl, time);
     if (result) {
-      const ttText = getClipTooltip(result.clip, media);
-      setTooltip({ text: ttText, x: e.clientX - rect.left, y: e.clientY - rect.top - 10 });
+      setTooltip({ text: getClipTooltip(result.clip, media), x: e.clientX - rect.left, y: e.clientY - rect.top - 10 });
     } else {
       setTooltip(null);
     }
 
-    // Cursor
     const hit = findClipAtMouse(e.clientX, e.clientY);
     if (canvasRef.current) {
-      canvasRef.current.style.cursor = hit ? 'grab' : 'crosshair';
+      canvasRef.current.style.cursor = hit
+        ? hit.edge === 'left'
+          ? 'w-resize'
+          : hit.edge === 'right'
+            ? 'e-resize'
+            : 'grab'
+        : 'crosshair';
     }
-  }, [drag, zoom, media, findClipAtMouse]);
+  }, [interaction, zoom, media, findClipAtMouse, snapEnabled, playhead]);
 
   const handleMouseUp = useCallback(() => {
-    if (!drag?.active) return;
+    if (!interaction) return;
     const tl = useProjectStore.getState().getTimeline();
+    const changed =
+      interaction.mode === 'move'
+        ? Math.abs(interaction.currentTimelineIn - interaction.startTimelineIn) > 0.001
+        : interaction.mode === 'trim-left'
+          ? Math.abs(interaction.currentTimelineIn - interaction.startTimelineIn) > 0.001
+          : Math.abs(interaction.currentTimelineOut - interaction.startTimelineOut) > 0.001;
+
+    if (!changed) {
+      setInteraction(null);
+      if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
+      return;
+    }
+
     if (tl) {
       try {
-        const result = moveClip(tl, {
-          clipId: drag.clipId,
-          timelineIn: drag.currentTime,
-        });
-        useProjectStore.getState().applyPatch(result.patch);
-        useProjectStore.getState().saveProject();
+        if (interaction.mode === 'move') {
+          const result = moveClip(tl, { clipId: interaction.clipId, timelineIn: interaction.currentTimelineIn });
+          applyTimelinePatch(result.patch);
+        } else if (interaction.mode === 'trim-left') {
+          const bounds = trimBoundsFromInteraction(interaction);
+          const result = trimClip(tl, {
+            clipId: interaction.clipId,
+            mode: 'left',
+            timelineIn: interaction.currentTimelineIn,
+            sourceIn: sourceInForLeftTrim(interaction.currentTimelineIn, bounds),
+          });
+          applyTimelinePatch(result.patch);
+        } else if (interaction.mode === 'trim-right') {
+          const bounds = trimBoundsFromInteraction(interaction);
+          const result = trimClip(tl, {
+            clipId: interaction.clipId,
+            mode: 'right',
+            timelineOut: interaction.currentTimelineOut,
+            sourceOut: sourceOutForRightTrim(interaction.currentTimelineOut, bounds),
+          });
+          applyTimelinePatch(result.patch);
+        }
       } catch (e) {
-        console.error('Move clip failed', e);
+        console.error('Timeline clip edit failed', e);
       }
     }
-    setDrag(null);
+    setInteraction(null);
     if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
-  }, [drag]);
+  }, [interaction, applyTimelinePatch]);
 
   const handleMouseLeave = useCallback(() => {
     setTooltip(null);
-    if (drag?.active) {
-      // Cancel drag on mouse leave
-      setDrag(null);
+    if (interaction) {
+      setInteraction(null);
       if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';
     }
-  }, [drag]);
+  }, [interaction]);
 
   const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (drag?.active) return; // ignore clicks during drag
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = e.clientX - rect.left - LABEL_WIDTH;
@@ -518,13 +731,10 @@ export default function TimelinePanel() {
     requestSeek(time);
 
     const tl = useTimelineStore.getState().getTimeline();
-    if (tl) {
-      const result = clipAtTime(tl, time);
-      if (result) {
-        setActiveMediaId(result.clip.mediaId, 'timeline');
-      }
-    }
-  }, [zoom, requestSeek, setActiveMediaId, drag]);
+    if (!tl) return;
+    const result = clipAtTime(tl, time);
+    if (result && 'mediaId' in result.clip) setActiveMediaId(result.clip.mediaId, 'timeline');
+  }, [zoom, requestSeek, setActiveMediaId]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
@@ -533,12 +743,63 @@ export default function TimelinePanel() {
       mode === 'always' ||
       (mode === 'ctrl' && (e.ctrlKey || e.metaKey)) ||
       (mode === 'shift' && e.shiftKey);
-    if (shouldZoom) {
-      setZoom(zoom + (e.deltaY > 0 ? -10 : 10));
-    }
+    if (shouldZoom) setZoom(zoom + (e.deltaY > 0 ? -10 : 10));
   }, [zoom, setZoom, wheelZoomMode]);
 
-  const totalClips = timeline?.tracks?.reduce((sum, t) => sum + (t.clips?.length || 0), 0) ?? 0;
+  const totalClips = timeline?.tracks?.reduce((sum, track) => sum + (track.clips?.length || 0), 0) ?? 0;
+  const selectedSubtitleClip = React.useMemo(() => {
+    if (!timeline || !selectedClipId) return null;
+    const clip = timeline.tracks.flatMap((track) => track.clips).find((c) => c.id === selectedClipId);
+    return clip?.type === 'subtitle' ? (clip as SubtitleClip) : null;
+  }, [timeline, selectedClipId]);
+  const [subtitleDraft, setSubtitleDraft] = useState('');
+  const selectedAudioClip = React.useMemo(() => {
+    if (!timeline || !selectedClipId) return null;
+    const clip = timeline.tracks.flatMap((track) => track.clips).find((c) => c.id === selectedClipId);
+    return clip?.type === 'audio' ? (clip as MediaClip) : null;
+  }, [timeline, selectedClipId]);
+  const [audioVolumeDraft, setAudioVolumeDraft] = useState(1);
+  const [audioMutedDraft, setAudioMutedDraft] = useState(false);
+
+  useEffect(() => {
+    setSubtitleDraft(selectedSubtitleClip?.text ?? '');
+  }, [selectedSubtitleClip?.id, selectedSubtitleClip?.text]);
+
+  useEffect(() => {
+    setAudioVolumeDraft(selectedAudioClip?.volume ?? 1);
+    setAudioMutedDraft(selectedAudioClip?.disabled ?? false);
+  }, [selectedAudioClip?.id, selectedAudioClip?.volume, selectedAudioClip?.disabled]);
+
+  const handleSaveSubtitle = useCallback(() => {
+    if (!selectedSubtitleClip) return;
+    const tl = useProjectStore.getState().getTimeline();
+    if (!tl) return;
+    try {
+      const result = updateSubtitleClip(tl, {
+        clipId: selectedSubtitleClip.id,
+        text: subtitleDraft,
+      });
+      applyTimelinePatch(result.patch);
+    } catch (e) {
+      console.error('Subtitle update failed', e);
+    }
+  }, [selectedSubtitleClip, subtitleDraft, applyTimelinePatch]);
+
+  const handleSaveAudio = useCallback(() => {
+    if (!selectedAudioClip) return;
+    const tl = useProjectStore.getState().getTimeline();
+    if (!tl) return;
+    try {
+      const result = updateAudioClip(tl, {
+        clipId: selectedAudioClip.id,
+        volume: audioVolumeDraft,
+        disabled: audioMutedDraft,
+      });
+      applyTimelinePatch(result.patch);
+    } catch (e) {
+      console.error('Audio update failed', e);
+    }
+  }, [selectedAudioClip, audioVolumeDraft, audioMutedDraft, applyTimelinePatch]);
 
   return (
     <div className="panel" id="panel-timeline">
@@ -547,8 +808,96 @@ export default function TimelinePanel() {
           <span className="panel-title">时间线区</span>
           <span className="panel-subtitle">Video | Audio | Subtitle Tracks</span>
         </div>
+        <div className="panel-actions" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button className="btn" onClick={handleUndoTimeline} disabled={!canUndoTimeline}>撤销</button>
+          <button className="btn" onClick={handleRedoTimeline} disabled={!canRedoTimeline}>重做</button>
+          <button className="btn" onClick={handleSplitSelected} disabled={!selectedClipId}>分割</button>
+          <button className="btn" onClick={handleDeleteSelected} disabled={!selectedClipId}>删除</button>
+          <button className="btn" onClick={handleZoomOut}>-</button>
+          <input
+            className="input"
+            type="range"
+            min={10}
+            max={500}
+            step={10}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            style={{ width: 120 }}
+            aria-label="Timeline zoom"
+          />
+          <button className="btn" onClick={handleZoomIn}>+</button>
+          <button className="btn" onClick={handleZoomReset}>重置</button>
+        </div>
       </div>
-      <div className="panel-body" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="panel-body" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {selectedSubtitleClip && (
+          <div style={{ padding: 8, borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <strong style={{ fontSize: 12 }}>字幕编辑</strong>
+              <span style={{ fontSize: 11, color: '#6b7280' }}>
+                {selectedSubtitleClip.timelineIn.toFixed(2)}s - {selectedSubtitleClip.timelineOut.toFixed(2)}s
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <textarea
+                className="input"
+                value={subtitleDraft}
+                onChange={(event) => setSubtitleDraft(event.target.value)}
+                rows={2}
+                style={{ flex: 1, resize: 'vertical' }}
+                placeholder="输入字幕文本"
+              />
+              <button
+                className="btn btn-primary"
+                onClick={handleSaveSubtitle}
+                disabled={!subtitleDraft.trim() || subtitleDraft.trim() === selectedSubtitleClip.text}
+              >
+                保存字幕
+              </button>
+            </div>
+            {!subtitleDraft.trim() && (
+              <div style={{ marginTop: 4, fontSize: 11, color: '#e03a3a' }}>字幕不能为空</div>
+            )}
+          </div>
+        )}
+        {selectedAudioClip && (
+          <div style={{ padding: 8, borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <strong style={{ fontSize: 12 }}>音频编辑</strong>
+              <span style={{ fontSize: 11, color: '#6b7280' }}>
+                {selectedAudioClip.timelineIn.toFixed(2)}s - {selectedAudioClip.timelineOut.toFixed(2)}s
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                音量 {Math.round(audioVolumeDraft * 100)}%
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={audioVolumeDraft}
+                  onChange={(event) => setAudioVolumeDraft(Number(event.target.value))}
+                />
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={audioMutedDraft}
+                  onChange={(event) => setAudioMutedDraft(event.target.checked)}
+                />
+                静音
+              </label>
+              <button
+                className="btn btn-primary"
+                onClick={handleSaveAudio}
+                disabled={audioVolumeDraft === (selectedAudioClip.volume ?? 1) && audioMutedDraft === (selectedAudioClip.disabled ?? false)}
+              >
+                保存音频
+              </button>
+            </div>
+          </div>
+        )}
         {totalClips === 0 ? (
           <div className="timeline-placeholder">
             <p>视频轨 | 音频轨 | 字幕轨 | BGM 轨</p>
@@ -557,11 +906,11 @@ export default function TimelinePanel() {
         ) : (
           <div
             ref={containerRef}
-            style={{ width: '100%', height: '100%', overflowX: 'auto', overflowY: 'hidden', position: 'relative' }}
+            style={{ width: '100%', flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', position: 'relative' }}
           >
             <canvas
               ref={canvasRef}
-              style={{ width: '100%', height: '100%', minWidth: '800px', cursor: 'crosshair' }}
+              style={{ width: canvasMinWidth, height: '100%', minWidth: 800, cursor: 'crosshair' }}
               onClick={handleCanvasClick}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}

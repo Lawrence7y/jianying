@@ -34,8 +34,156 @@ export interface PlannerContext {
 function nextPlanId(): string { return `plan_${Date.now().toString(36)}`; }
 function nextCommandId(): string { return `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`; }
 
+type PlannerSegment = TranscriptSegment & {
+  transcriptIndex: number;
+  segmentIndex: number;
+};
+
+const TOPIC_KEYWORDS: Record<string, string[]> = {
+  intro: ['开头', '大家好', '介绍', '今天', '欢迎', '安装'],
+  summary: ['总结', '最后', '结论', '回顾', '总之'],
+  price: ['价格', '费用', '成本', '多少钱', '报价', '元'],
+  tutorial: ['步骤', '第一步', '第二步', '教程', '安装', '打开', '导入'],
+  problem: ['问题', '痛点', '困难', '失败', '报错', '不能'],
+  highlight: ['重点', '亮点', '关键', '核心', '推荐', '最好'],
+};
+
+const TOPIC_ALIASES: Record<string, string> = {
+  开头: 'intro',
+  intro: 'intro',
+  结论: 'summary',
+  总结: 'summary',
+  价格: 'price',
+  cost: 'price',
+  教程: 'tutorial',
+  tutorial: 'tutorial',
+  问题: 'problem',
+  亮点: 'highlight',
+  highlight: 'highlight',
+};
+
+const FILLER_WORDS = ['嗯', '啊', '呃', '然后', '就是', '那个', '这个', '其实'];
+const STRONG_FILLER_STARTERS = ['嗯', '啊', '呃', '然后', '就是', '那个'];
+
+function flattenSegments(ctx: PlannerContext): PlannerSegment[] {
+  return ctx.transcripts.flatMap((segments, transcriptIndex) =>
+    segments.map((segment, segmentIndex) => ({ ...segment, transcriptIndex, segmentIndex })),
+  );
+}
+
+function quotedText(prompt: string): string | null {
+  const match = prompt.match(/[“"「『](.+?)[”"」』]/) || prompt.match(/关键词\s*[:：]?\s*(\S+)/);
+  return match?.[1]?.trim() || null;
+}
+
+function includesAny(text: string, keywords: string[]): boolean {
+  return keywords.some((keyword) => text.includes(keyword));
+}
+
+function isFillerCandidate(text: string): boolean {
+  const trimmed = text.trim();
+  const hitCount = FILLER_WORDS.filter((word) => trimmed.includes(word)).length;
+  return hitCount >= 2 || STRONG_FILLER_STARTERS.some((word) => trimmed.startsWith(word));
+}
+
+function inferTopic(prompt: string): [string, string[]] | null {
+  for (const [alias, topic] of Object.entries(TOPIC_ALIASES)) {
+    if (prompt.includes(alias)) return [topic, TOPIC_KEYWORDS[topic]];
+  }
+  return null;
+}
+
+function selectedSourceCount(matches: PlannerSegment[]): number {
+  return new Set(matches.map((segment) => segment.transcriptIndex)).size;
+}
+
+function createRoughCutPlan(
+  prompt: string,
+  criteria: 'keyword' | 'topic' | 'filler_candidate',
+  query: string,
+  matches: PlannerSegment[],
+  appendToTimeline: boolean,
+  warnings: string[],
+): AiCommandPlan {
+  const ids = matches.map((segment) => segment.id);
+  const commandSummary = appendToTimeline
+    ? `生成 ${ids.length} 个候选片段的粗剪时间线`
+    : `选择 ${ids.length} 个候选文本片段`;
+  const plan = readyPlan(prompt, commandSummary, [{
+    id: nextCommandId(),
+    type: 'create_clip_from_transcript',
+    payload: {
+      mediaId: '',
+      transcriptSegmentIds: ids,
+      targetTrackId: 'track_video_main',
+      subtitleTrackId: appendToTimeline ? 'track_subtitle_main' : undefined,
+      appendToTimeline,
+      paddingBefore: 0.2,
+      paddingAfter: 0.25,
+    },
+    reason: `${criteria === 'filler_candidate' ? '选择废话候选' : '生成粗剪候选'}: ${query}`,
+    requiresConfirmation: appendToTimeline,
+    createdAt: new Date().toISOString(),
+  }], warnings);
+  return {
+    ...plan,
+    requiresConfirmation: appendToTimeline,
+    roughCut: {
+      criteria,
+      query,
+      matchedSegmentIds: ids,
+      matchedMediaCount: selectedSourceCount(matches),
+      willChangeTimeline: appendToTimeline,
+    },
+  };
+}
+
 export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandPlan {
   const lower = prompt.toLowerCase().trim();
+
+  const allPlannerSegments = flattenSegments(ctx);
+  const asksRoughCut = lower.includes('粗剪') || lower.includes('生成时间线') || lower.includes('做成时间线');
+
+  if ((lower.includes('关键词') || lower.includes('包含')) && asksRoughCut) {
+    const keyword = quotedText(prompt);
+    if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+    if (allPlannerSegments.length === 0) return clarification('请先转写素材，再按关键词生成粗剪。');
+    if (!keyword) return clarification('请写清楚关键词，例如：根据关键词"价格"生成粗剪。');
+    const matches = allPlannerSegments.filter((segment) => segment.text.includes(keyword));
+    if (matches.length === 0) return clarification(`没有找到包含"${keyword}"的片段，请换一个关键词。`);
+    const plan = createRoughCutPlan(prompt, 'keyword', keyword, matches, true, []);
+    addTrace(plan.id, 'planner', `phase4 keyword rough cut "${keyword}", ${matches.length} segments`);
+    return plan;
+  }
+
+  const topicEntry = asksRoughCut ? inferTopic(prompt) : null;
+  if (topicEntry) {
+    if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+    if (allPlannerSegments.length === 0) return clarification('请先转写素材，再按主题生成粗剪。');
+    const [topic, keywords] = topicEntry;
+    const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, keywords));
+    if (matches.length === 0) return clarification(`没有找到"${topic}"相关片段，请尝试更具体的关键词。`);
+    const plan = createRoughCutPlan(prompt, 'topic', topic, matches, true, []);
+    addTrace(plan.id, 'planner', `phase4 topic rough cut "${topic}", ${matches.length} segments`);
+    return plan;
+  }
+
+  if (lower.includes('废话') || lower.includes('口头禅') || lower.includes('停顿候选')) {
+    if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+    if (allPlannerSegments.length === 0) return clarification('请先转写素材，再选择废话候选。');
+    const matches = allPlannerSegments.filter((segment) => isFillerCandidate(segment.text));
+    if (matches.length === 0) return clarification('没有找到明显废话候选。你可以手动选择需要删除的句子。');
+    const plan = createRoughCutPlan(
+      prompt,
+      'filler_candidate',
+      FILLER_WORDS.join(' / '),
+      matches,
+      false,
+      ['这些只是文本规则识别出的候选片段，不会自动删除。请预览后再决定是否加入时间线或手动删除。'],
+    );
+    addTrace(plan.id, 'planner', `phase4 filler candidates, ${matches.length} segments`);
+    return plan;
+  }
 
   // "选择包含 X 的句子"
   const selectMatch = lower.match(/选择包含[「「](.+?)[」」]的句子/) ||
@@ -248,6 +396,34 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
       requiresConfirmation: true, createdAt: new Date().toISOString(),
     }], []);
     addTrace(plan.id, 'planner', `v0.7 规则匹配: batchTranscribe`);
+    return plan;
+  }
+
+  if (lower.includes('生成标题') || lower.includes('生成摘要') || lower.includes('标题和摘要')) {
+    if (allPlannerSegments.length === 0) return clarification('请先转写素材或生成粗剪后，再生成标题/摘要建议。');
+    const previewText = allPlannerSegments.slice(0, 6).map((segment) => segment.text).join(' ');
+    const firstTopic = allPlannerSegments.find((segment) => segment.text.length >= 6)?.text.slice(0, 16) || ctx.projectName || '视频';
+    const summary = previewText.length > 80 ? `${previewText.slice(0, 80)}...` : previewText;
+    const plan: AiCommandPlan = {
+      id: nextPlanId(),
+      status: 'ready',
+      userPrompt: prompt,
+      summary: '生成标题和摘要建议',
+      commands: [],
+      warnings: ['标题和摘要只会显示为建议，不会写入项目文件。'],
+      risks: [],
+      requiresConfirmation: false,
+      generatedText: {
+        titles: [
+          `${firstTopic}：快速看懂核心流程`,
+          `新手也能完成的${ctx.projectName || '视频'}剪辑思路`,
+          `3 分钟梳理：${firstTopic}`,
+        ],
+        summary,
+      },
+      createdAt: new Date().toISOString(),
+    };
+    addTrace(plan.id, 'planner', 'phase4 generated title and summary suggestions');
     return plan;
   }
 

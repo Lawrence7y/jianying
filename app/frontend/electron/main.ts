@@ -383,8 +383,9 @@ ipcMain.handle('jianying:export', async (_event, input: {
 }) => {
   const tmpDir = os.tmpdir();
   const timestamp = Date.now();
-  const scriptPath = path.join(tmpDir, `aiedit_jianying_draft_${input.draftName}_${timestamp}.py`);
-  const logPath = path.join(tmpDir, `aiedit_jianying_draft_${input.draftName}_${timestamp}.log`);
+  const safeName = (input.draftName || 'draft').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  const scriptPath = path.join(tmpDir, `aiedit_jianying_draft_${safeName}_${timestamp}.py`);
+  const logPath = path.join(tmpDir, `aiedit_jianying_draft_${safeName}_${timestamp}.log`);
 
   try {
     fs.writeFileSync(scriptPath, input.script, 'utf-8');

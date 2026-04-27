@@ -163,6 +163,18 @@ export interface DeleteClipInput {
   ripple?: boolean;
 }
 
+export interface UpdateSubtitleClipInput {
+  clipId: string;
+  text: string;
+  style?: SubtitleStyleRef;
+}
+
+export interface UpdateAudioClipInput {
+  clipId: string;
+  volume?: number;
+  disabled?: boolean;
+}
+
 // ─── Validation ─────────────────────────────────────────────────────
 
 export interface TimelineValidationError {

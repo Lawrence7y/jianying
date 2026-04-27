@@ -6,6 +6,8 @@ import { addTrace } from './commandTrace';
 import type { LlmParseResult } from './llmPlanParser';
 import { COMMAND_RISK_MAP } from './commandTypes';
 
+// Phase 4 safety boundary: rough-cut LLM output is still limited to these executable
+// plan commands. High-risk smart-edit command types stay unavailable to the LLM.
 const VALID_COMMAND_TYPES = [
   'create_clip_from_transcript', 'delete_clip', 'trim_clip',
   'export_final_video', 'export_jianying_draft', 'create_clips_from_ranges',

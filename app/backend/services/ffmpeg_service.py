@@ -65,6 +65,7 @@ def run_export(job_id: str, plan: dict):
         segments = plan.get("segments", [])
         output_path = plan.get("outputPath", "")
         output_format = plan.get("outputFormat", "mp4")
+        audio_segments = plan.get("audioSegments", [])
         is_multi = plan.get("multiMedia", False)
 
         if not segments:
@@ -84,6 +85,8 @@ def run_export(job_id: str, plan: dict):
                 duration = seg["sourceOut"] - seg["sourceIn"]
                 if duration <= 0:
                     continue
+                volume = float(seg.get("volume", 1.0))
+                volume = max(0.0, min(2.0, volume))
 
                 is_audio_only = output_format in ("mp3", "wav")
                 # Use .ts as intermediate format for reliable concat (especially multi-material)
@@ -97,6 +100,7 @@ def run_export(job_id: str, plan: dict):
                             "-ss", str(seg["sourceIn"]),
                             "-i", seg["mediaPath"],
                             "-t", str(duration),
+                            "-af", f"volume={volume}",
                             "-vn", "-acodec", "aac", "-b:a", "192k",
                             "-f", "mpegts",
                             clip_path,
@@ -168,6 +172,7 @@ def run_export(job_id: str, plan: dict):
                 # For video, re-encode after concat to ensure valid output container
                 codec = codec_map.get(plan.get("codec"), "libx264")
                 bitrate = plan.get("bitrate")
+                video_output_path = os.path.join(tmpdir, f"video_concat.{output_format}") if audio_segments else output_path
                 concat_cmd = [
                     "ffmpeg", "-y",
                     "-f", "concat", "-safe", "0", "-i", concat_path,
@@ -178,7 +183,7 @@ def run_export(job_id: str, plan: dict):
                 ]
                 if bitrate:
                     concat_cmd.extend(["-b:v", bitrate])
-                concat_cmd.append(output_path)
+                concat_cmd.append(video_output_path)
             job.command = " ".join(concat_cmd)
             result = subprocess.run(concat_cmd, capture_output=True, text=True, timeout=600)
 
@@ -186,6 +191,57 @@ def run_export(job_id: str, plan: dict):
                 job.status = "failed"
                 job.error = result.stderr[-800:]
                 return
+
+            if output_format not in ("mp3", "wav") and audio_segments:
+                filter_parts = []
+                mix_inputs = []
+                input_args = []
+
+                if _has_audio_stream(video_output_path):
+                    filter_parts.append("[0:a]aresample=48000[basea]")
+                    mix_inputs.append("[basea]")
+
+                for seg in audio_segments:
+                    media_path = seg.get("mediaPath")
+                    duration = float(seg.get("sourceOut", 0)) - float(seg.get("sourceIn", 0))
+                    if not media_path or duration <= 0:
+                        continue
+
+                    input_index = len(input_args) // 2 + 1
+                    input_args.extend(["-i", media_path])
+                    volume = max(0.0, min(2.0, float(seg.get("volume", 1.0))))
+                    delay_ms = max(0, int(round(float(seg.get("timelineIn", 0)) * 1000)))
+                    label = f"a{input_index}"
+                    filter_parts.append(
+                        f"[{input_index}:a]atrim=start={seg.get('sourceIn', 0)}:end={seg.get('sourceOut', 0)},"
+                        f"asetpts=PTS-STARTPTS,volume={volume},adelay={delay_ms}|{delay_ms}[{label}]"
+                    )
+                    mix_inputs.append(f"[{label}]")
+
+                if mix_inputs:
+                    filter_parts.append(
+                        f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=longest:dropout_transition=0[mixa]"
+                    )
+                    mix_cmd = [
+                        "ffmpeg", "-y",
+                        "-i", video_output_path,
+                        *input_args,
+                        "-filter_complex", ";".join(filter_parts),
+                        "-map", "0:v:0",
+                        "-map", "[mixa]",
+                        "-c:v", "copy",
+                        "-c:a", "aac", "-b:a", "192k",
+                        "-shortest",
+                        output_path,
+                    ]
+                    job.command = job.command + " && " + " ".join(mix_cmd)
+                    mix_result = subprocess.run(mix_cmd, capture_output=True, text=True, timeout=600)
+                    if mix_result.returncode != 0:
+                        job.status = "failed"
+                        job.error = mix_result.stderr[-800:]
+                        return
+                else:
+                    os.replace(video_output_path, output_path)
 
         job.progress = 100
         job.status = "success"

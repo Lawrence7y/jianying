@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useAiCommandStore } from '../../store/aiCommandStore';
 import SettingsPageLayout, { SettingsRow, Toggle } from './SettingsPageLayout';
+import ApiKeyDialog from './ApiKeyDialog';
 
 const DEFAULT_AI = {
   defaultModel: 'gpt-4o',
@@ -35,7 +36,8 @@ export default function AiSettingsPage() {
   const togglePlanner = useAiCommandStore((s) => s.togglePlanner);
 
   const [llm, setLlm] = useState(DEFAULT_LLM);
-  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
+  const [apiKeySaving, setApiKeySaving] = useState(false);
   const [hasStoredKey, setHasStoredKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -56,7 +58,7 @@ export default function AiSettingsPage() {
           maxTokens: s.llm.maxTokens ?? DEFAULT_LLM.maxTokens,
           supportsJsonMode: s.llm.supportsJsonMode ?? DEFAULT_LLM.supportsJsonMode,
         });
-        if (s.llm.apiKey) setHasStoredKey(true);
+        setHasStoredKey(Boolean(s.llm.hasApiKey));
       }
     });
   }, []);
@@ -66,6 +68,19 @@ export default function AiSettingsPage() {
     setHasChanges(true);
   };
 
+  const saveApiKey = async (newKey: string) => {
+    const api = window.electronAPI;
+    if (!api) return;
+    setApiKeySaving(true);
+    try {
+      await api.saveApiKey(newKey);
+      setHasStoredKey(true);
+      setApiKeyDialogOpen(false);
+    } finally {
+      setApiKeySaving(false);
+    }
+  };
+
   const handleSave = () => {
     useSettingsStore.setState({ ai });
     (async () => {
@@ -73,13 +88,7 @@ export default function AiSettingsPage() {
       if (api) {
         const existing = (await api.loadSettings()) as any;
         const llmPayload: any = { ...llm };
-        if (apiKeyInput) {
-          llmPayload.apiKey = apiKeyInput;
-        } else if (existing.llm?.apiKey) {
-          llmPayload.apiKey = existing.llm.apiKey;
-        }
         await api.saveSettings({ ...existing, llm: llmPayload });
-        if (apiKeyInput) setHasStoredKey(true);
       }
       store.saveGlobalSettings();
     })();
@@ -89,7 +98,6 @@ export default function AiSettingsPage() {
   const handleCancel = () => {
     setAi(store.ai);
     setLlm(DEFAULT_LLM);
-    setApiKeyInput('');
     setHasChanges(false);
     window.electronAPI?.loadSettings?.().then((s: any) => {
       if (s?.llm) {
@@ -102,7 +110,7 @@ export default function AiSettingsPage() {
           maxTokens: s.llm.maxTokens ?? DEFAULT_LLM.maxTokens,
           supportsJsonMode: s.llm.supportsJsonMode ?? DEFAULT_LLM.supportsJsonMode,
         });
-        setHasStoredKey(!!s.llm.apiKey);
+        setHasStoredKey(Boolean(s.llm.hasApiKey));
       }
     });
   };
@@ -110,7 +118,6 @@ export default function AiSettingsPage() {
   const handleReset = () => {
     setAi(DEFAULT_AI);
     setLlm(DEFAULT_LLM);
-    setApiKeyInput('');
     setHasChanges(true);
   };
 
@@ -120,13 +127,7 @@ export default function AiSettingsPage() {
     if (!api) return;
     const existing = (await api.loadSettings()) as any;
     const llmPayload: any = { ...llm };
-    if (apiKeyInput) {
-      llmPayload.apiKey = apiKeyInput;
-    } else if (existing.llm?.apiKey) {
-      llmPayload.apiKey = existing.llm.apiKey;
-    }
     await api.saveSettings({ ...existing, llm: llmPayload });
-    if (apiKeyInput) setHasStoredKey(true);
 
     const result = await api.testLLMConnection();
     setTestResult({
@@ -208,7 +209,6 @@ export default function AiSettingsPage() {
         <select className="input" value={ai.confirmationMode} onChange={(e) => updateAi({ confirmationMode: e.target.value })}>
           <option value="always">始终确认</option>
           <option value="smart">智能确认</option>
-          <option value="never">从不确认</option>
         </select>
       </SettingsRow>
 
@@ -220,6 +220,9 @@ export default function AiSettingsPage() {
           <option value="llm">LLM 模式</option>
         </select>
       </SettingsRow>
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.6, margin: '4px 0 12px' }}>
+        AI 只生成操作计划；所有时间线修改仍需经过 PlanDiff、用户确认和 Undo。规则模式不需要 API Key，LLM 模式需要 API Key。
+      </div>
 
       {useLLM && (
         <>
@@ -255,14 +258,12 @@ export default function AiSettingsPage() {
           </SettingsRow>
 
           <SettingsRow label="API Key" status="active">
-            <input
-              className="input"
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={hasStoredKey ? '已设置 (重新输入以更改)' : '请输入 API Key'}
-              style={{ flex: 1, maxWidth: 280 }}
-            />
+            <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
+              {hasStoredKey ? '已设置（仅显示状态）' : '未设置'}
+            </span>
+            <button className="btn" onClick={() => setApiKeyDialogOpen(true)} style={{ marginLeft: 8 }}>
+              {hasStoredKey ? '修改 API Key' : '设置 API Key'}
+            </button>
           </SettingsRow>
 
           <SettingsRow label="Timeout (ms)" status="active">
@@ -293,6 +294,14 @@ export default function AiSettingsPage() {
           </SettingsRow>
         </>
       )}
+      <ApiKeyDialog
+        open={apiKeyDialogOpen}
+        title="设置 LLM API Key"
+        maskedKey={hasStoredKey ? '已设置' : '未设置'}
+        saving={apiKeySaving}
+        onCancel={() => setApiKeyDialogOpen(false)}
+        onSave={saveApiKey}
+      />
     </SettingsPageLayout>
   );
 }
