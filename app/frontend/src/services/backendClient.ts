@@ -51,6 +51,121 @@ export interface TranscribeOptions {
   provider?: TranscriptionProvider;
   pythonPath?: string;
   modelSize?: string;
+  /** Source video duration (seconds), used by mock to generate proportional segments */
+  sourceDuration?: number;
+  /** Source file path or name, used by mock to seed varied content */
+  sourcePath?: string;
+}
+
+// ─── Dynamic mock transcript generator ────────────────────────────
+
+const MOCK_TOPICS = [
+  { keywords: ['产品', '功能', '设计', '用户', '体验'], template: '今天我们来介绍{s}这款产品的{k}。{s}的核心价值在于高效和易用。用户可以在几分钟内完成{k}相关的操作。' },
+  { keywords: ['项目', '开发', '代码', '测试', '部署'], template: '关于{s}的开发进度，{k}部分已经完成。接下来我们需要重点关注测试和部署环节。整个项目预计在月底前完成{m}。' },
+  { keywords: ['市场', '销售', '客户', '数据', '分析'], template: '根据最新的{k}数据，{s}在市场的表现超出预期。客户的反馈主要集中在{m}方面，我们需要尽快优化。' },
+  { keywords: ['团队', '会议', '计划', '目标', '进度'], template: '本周团队的重点是{k}相关的工作。{s}需要大家配合完成，预计周五前会有初步结果。{m}是下一步的关键。' },
+  { keywords: ['技术', '方案', '架构', '性能', '优化'], template: '针对{s}的技术方案，我们经过{k}后决定采用新的架构。这样可以大幅提升性能，尤其在{m}场景下效果显著。' },
+];
+
+function simpleHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) { hash = ((hash << 5) - hash) + str.charCodeAt(i); hash |= 0; }
+  return Math.abs(hash);
+}
+
+function pickFromSeed<T>(arr: T[], seed: number): T {
+  return arr[seed % arr.length];
+}
+
+function shuffleSeed<T>(arr: T[], seed: number): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = (seed + i * 17) % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function generateMockSegments(sourcePath: string, totalDuration: number): BackendTranscriptSegment[] {
+  const seed = simpleHash(sourcePath || `${Date.now()}`);
+  const topic = pickFromSeed(MOCK_TOPICS, seed);
+  const keywords = shuffleSeed(topic.keywords, seed);
+  const template = topic.template;
+
+  const effectiveDuration = totalDuration > 0 ? Math.max(3, totalDuration * (0.6 + (seed % 26) * 0.01)) : 10;
+  const minSegDuration = 1.5;
+  const maxSegDuration = 5.0;
+  const avgGap = Math.max(0.2, effectiveDuration * 0.05);
+  const segments: BackendTranscriptSegment[] = [];
+
+  const fillTemplate = (tmpl: string, idx: number): string => {
+    return tmpl
+      .replace(/\{s\}/g, keywords[idx % keywords.length])
+      .replace(/\{k\}/g, keywords[(idx + 1) % keywords.length])
+      .replace(/\{m\}/g, keywords[(idx + 2) % keywords.length]);
+  };
+
+  const rawSentences = template.split(/[。！？]/).filter(s => s.trim());
+  const sentences = shuffleSeed(rawSentences, seed + 3);
+
+  let cursor = 0;
+  let segIdx = 0;
+  while (cursor < effectiveDuration) {
+    const segLen = Math.min(maxSegDuration, Math.max(minSegDuration, effectiveDuration - cursor - avgGap));
+    const end = Math.min(cursor + segLen, effectiveDuration);
+    if (end <= cursor) break;
+
+    const textIdx = segIdx % sentences.length;
+    const text = fillTemplate(sentences[textIdx], segIdx);
+
+    const words: BackendTranscriptSegment['words'] = [];
+    const chars = text.replace(/[，。！？\s]/g, '');
+    const charDuration = (end - cursor) / Math.max(chars.length, 1);
+    let wCursor = cursor;
+    let wIdx = 0;
+    for (let i = 0; i < chars.length; i += (1 + (seed + i) % 3)) {
+      const chunk = chars.slice(i, Math.min(i + 3, chars.length));
+      if (!chunk) break;
+      const wStart = wCursor;
+      const wEnd = wCursor + charDuration * chunk.length;
+      words.push({
+        id: `w_${String(segIdx + 1).padStart(4, '0')}_${String(wIdx).padStart(3, '0')}`,
+        start: wStart,
+        end: wEnd,
+        text: chunk,
+        confidence: 0.78 + ((seed + i) % 20) * 0.01,
+      });
+      wIdx++;
+      wCursor = wEnd;
+    }
+
+    segments.push({
+      id: `seg_${String(segIdx + 1).padStart(4, '0')}`,
+      start: cursor,
+      end,
+      text,
+      words,
+    });
+
+    cursor = end + avgGap * (0.5 + (seed + segIdx) % 5 * 0.1);
+    segIdx++;
+  }
+
+  if (segments.length <= 1) {
+    segments.push({
+      id: `seg_${String(segIdx + 1).padStart(4, '0')}`,
+      start: effectiveDuration - 3,
+      end: effectiveDuration,
+      text: '以上是本段内容的概括总结。',
+      words: [
+        { id: `w_x_001`, start: effectiveDuration - 3, end: effectiveDuration - 2, text: '以上', confidence: 0.92 },
+        { id: `w_x_002`, start: effectiveDuration - 2, end: effectiveDuration - 1, text: '是本段', confidence: 0.94 },
+        { id: `w_x_003`, start: effectiveDuration - 1, end: effectiveDuration, text: '内容的概括总结', confidence: 0.90 },
+      ],
+    });
+  }
+
+  return segments;
 }
 
 export async function transcribeAudio(
@@ -61,50 +176,7 @@ export async function transcribeAudio(
 
   if (provider === 'mock') {
     return {
-      segments: [
-        {
-          id: 'seg_0001', start: 0.0, end: 3.2,
-          text: '这是一个演示转写片段，用于测试时间线功能。',
-          words: [
-            { id: 'w_0001', start: 0.0, end: 0.5, text: '这是', confidence: 0.92 },
-            { id: 'w_0002', start: 0.5, end: 1.0, text: '一个', confidence: 0.95 },
-            { id: 'w_0003', start: 1.0, end: 1.5, text: '演示', confidence: 0.88 },
-            { id: 'w_0004', start: 1.5, end: 2.0, text: '转写', confidence: 0.91 },
-            { id: 'w_0005', start: 2.0, end: 2.5, text: '片段', confidence: 0.90 },
-            { id: 'w_0006', start: 2.5, end: 3.2, text: '，用于测试时间线功能。', confidence: 0.87 },
-          ],
-        },
-        {
-          id: 'seg_0002', start: 3.5, end: 7.0,
-          text: '实际使用时请连接Whisper服务或配置本地转写。',
-          words: [
-            { id: 'w_0007', start: 3.5, end: 3.8, text: '实际', confidence: 0.93 },
-            { id: 'w_0008', start: 3.8, end: 4.2, text: '使用时', confidence: 0.89 },
-            { id: 'w_0009', start: 4.2, end: 4.5, text: '请', confidence: 0.96 },
-            { id: 'w_0010', start: 4.5, end: 5.0, text: '连接', confidence: 0.91 },
-            { id: 'w_0011', start: 5.0, end: 5.5, text: 'Whisper', confidence: 0.78 },
-            { id: 'w_0012', start: 5.5, end: 5.8, text: '服务', confidence: 0.94 },
-            { id: 'w_0013', start: 5.8, end: 6.2, text: '或', confidence: 0.98 },
-            { id: 'w_0014', start: 6.2, end: 6.5, text: '配置', confidence: 0.92 },
-            { id: 'w_0015', start: 6.5, end: 7.0, text: '本地转写。', confidence: 0.85 },
-          ],
-        },
-        {
-          id: 'seg_0003', start: 7.5, end: 10.8,
-          text: '在设置页面可以切换转写提供商和服务地址。',
-          words: [
-            { id: 'w_0016', start: 7.5, end: 7.8, text: '在', confidence: 0.97 },
-            { id: 'w_0017', start: 7.8, end: 8.2, text: '设置', confidence: 0.94 },
-            { id: 'w_0018', start: 8.2, end: 8.5, text: '页面', confidence: 0.96 },
-            { id: 'w_0019', start: 8.5, end: 8.8, text: '可以', confidence: 0.95 },
-            { id: 'w_0020', start: 8.8, end: 9.2, text: '切换', confidence: 0.93 },
-            { id: 'w_0021', start: 9.2, end: 9.6, text: '转写', confidence: 0.91 },
-            { id: 'w_0022', start: 9.6, end: 10.0, text: '提供商', confidence: 0.89 },
-            { id: 'w_0023', start: 10.0, end: 10.3, text: '和', confidence: 0.98 },
-            { id: 'w_0024', start: 10.3, end: 10.8, text: '服务地址。', confidence: 0.86 },
-          ],
-        },
-      ],
+      segments: generateMockSegments(options?.sourcePath ?? '', options?.sourceDuration ?? 0),
       source: 'mock' as const,
     };
   }

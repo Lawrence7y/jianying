@@ -3,7 +3,7 @@ import { useTaskStore } from '../store/taskStore';
 import { useProjectStore } from '../store/projectStore';
 import { useUIStore } from '../store/uiStore';
 import type { MediaAsset } from '@core/project-model';
-import { getMediaInfo } from '../services/backendClient';
+import { getMediaInfo, type BackendMediaInfo } from '../services/backendClient';
 import { createClip } from '@core/timeline-model';
 
 export default function MediaPanel() {
@@ -49,9 +49,22 @@ export default function MediaPanel() {
     setImporting(true);
     try {
       const files = await api.importMedia();
+      if (!files || files.length === 0) {
+        markSuccess(task.id, '未选择文件');
+        setImporting(false);
+        return;
+      }
+      let imported = 0;
+      let skipped = 0;
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const info = await getMediaInfo(f.filePath);
+        let info: BackendMediaInfo = { sizeBytes: f.size };
+        try {
+          info = await getMediaInfo(f.filePath);
+        } catch {
+          // getMediaInfo failed (no backend / no ffprobe) — use fallback with size only
+          skipped++;
+        }
         const ext = f.filePath.split('.').pop()?.toLowerCase() ?? '';
         const type: MediaAsset['type'] =
           ['mp4','mov','avi','mkv','webm'].includes(ext) ? 'video'
@@ -73,10 +86,11 @@ export default function MediaPanel() {
           importedAt: new Date().toISOString(),
         };
         addMedia(asset);
+        imported++;
         updateProgress(task.id, Math.round(((i + 1) / files.length) * 100));
       }
       await useProjectStore.getState().saveProject();
-      markSuccess(task.id, `导入 ${files.length} 个素材`);
+      markSuccess(task.id, `导入 ${imported} 个素材` + (skipped > 0 ? ` (${skipped} 个元数据读取失败，已跳过)` : ''));
     } catch (e: any) {
       markFailed(task.id, e.message || '导入失败');
     }

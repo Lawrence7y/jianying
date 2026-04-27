@@ -196,6 +196,8 @@ export default function TextPanel() {
     try {
       const result = await transcribeAudio(videoMedia.path, {
         provider, pythonPath, modelSize, whisperServiceUrl,
+        sourceDuration: videoMedia.duration,
+        sourcePath: videoMedia.path,
       });
 
       const currentTask = getTask(task.id);
@@ -293,7 +295,11 @@ export default function TextPanel() {
                     const task = createTask('transcribe', { mediaId: videoMedia.id });
                     markRunning(task.id);
                     try {
-                      const result = await transcribeAudio(videoMedia.path, { whisperServiceUrl: '' });
+                      const result = await transcribeAudio(videoMedia.path, {
+                        whisperServiceUrl: '',
+                        sourceDuration: videoMedia.duration,
+                        sourcePath: videoMedia.path,
+                      });
                       const doc: TranscriptDocument = {
                         id: `transcript_${Date.now().toString(36)}`,
                         mediaId: videoMedia.id,

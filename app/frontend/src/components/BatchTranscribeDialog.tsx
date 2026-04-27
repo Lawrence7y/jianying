@@ -75,6 +75,8 @@ export default function BatchTranscribeDialog({ onClose }: BatchTranscribeDialog
           pythonPath: settings.pythonPath,
           modelSize: settings.modelSize,
           whisperServiceUrl: settings.whisperServiceUrl,
+          sourceDuration: m.duration,
+          sourcePath: m.path,
         });
 
         const currentTask = getTask(task.id);
