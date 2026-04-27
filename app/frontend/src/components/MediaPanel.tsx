@@ -15,6 +15,47 @@ export default function MediaPanel() {
 
   const media = projectFile?.media ?? [];
 
+  const handleAddVideoToTimeline = async (asset: MediaAsset, trackId: string = 'track_video_main') => {
+    const store = useProjectStore.getState();
+    const tl = store.getTimeline();
+    if (!tl) return;
+    const targetTrack = tl.tracks.find((track) => track.id === trackId);
+    if (!targetTrack) return;
+
+    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
+    const duration = Math.max(0.1, asset.duration ?? 10);
+    const result = createClip(tl, {
+      trackId,
+      mediaId: asset.id,
+      type: 'video',
+      sourceIn: 0,
+      sourceOut: duration,
+      timelineIn,
+    });
+    store.applyPatch(result.patch);
+    await store.saveProject();
+  };
+
+  const handleAddImageToTimeline = async (asset: MediaAsset, trackId: string = 'track_video_main') => {
+    const store = useProjectStore.getState();
+    const tl = store.getTimeline();
+    if (!tl) return;
+    const targetTrack = tl.tracks.find((track) => track.id === trackId);
+    if (!targetTrack) return;
+
+    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
+    const result = createClip(tl, {
+      trackId,
+      mediaId: asset.id,
+      type: 'image',
+      sourceIn: 0,
+      sourceOut: 5,
+      timelineIn,
+    });
+    store.applyPatch(result.patch);
+    await store.saveProject();
+  };
+
   const handleAddAudioToTimeline = async (asset: MediaAsset, trackId: 'track_audio_main' | 'track_bgm') => {
     const store = useProjectStore.getState();
     const tl = store.getTimeline();
@@ -32,12 +73,20 @@ export default function MediaPanel() {
       sourceOut: duration,
       timelineIn,
     });
-    if (result.clip.type === 'audio') {
-      result.clip.volume = 1;
-      result.patch.after = result.timeline;
-    }
     store.applyPatch(result.patch);
     await store.saveProject();
+  };
+
+  const handleDragStart = (e: React.DragEvent, asset: MediaAsset) => {
+    const payload = {
+      mediaId: asset.id,
+      type: asset.type,
+      sourceIn: 0,
+      sourceOut: Math.max(0.1, asset.duration ?? (asset.type === 'image' ? 5 : 10)),
+      name: asset.name,
+    };
+    e.dataTransfer.setData('application/aiedit-media', JSON.stringify(payload));
+    e.dataTransfer.effectAllowed = 'copy';
   };
 
   const handleImport = async () => {
@@ -115,6 +164,9 @@ export default function MediaPanel() {
               key={m.id}
               className={`media-card${activeMediaId === m.id ? ' active' : ''}`}
               onClick={() => setActiveMediaId(m.id, 'user')}
+              draggable={!m.missing}
+              onDragStart={(e) => handleDragStart(e, m)}
+              style={{ cursor: m.missing ? 'default' : 'grab' }}
             >
               <div className="media-card-type">{m.type === 'video' ? '🎬' : m.type === 'audio' ? '🎵' : '🖼'}</div>
               <div className="media-card-info">
@@ -127,16 +179,32 @@ export default function MediaPanel() {
                   {m.duration ? `${m.duration.toFixed(1)}s` : ''}
                   {m.width ? ` ${m.width}x${m.height}` : ''}
                 </div>
-                {m.type === 'audio' && !m.missing && (
+                {!m.missing && (
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(event) => {
-                      event.stopPropagation();
-                      handleAddAudioToTimeline(m, 'track_audio_main');
-                    }}>加到音频轨</button>
-                    <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(event) => {
-                      event.stopPropagation();
-                      handleAddAudioToTimeline(m, 'track_bgm');
-                    }}>加到 BGM</button>
+                    {m.type === 'video' && (
+                      <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddVideoToTimeline(m);
+                      }}>加到视频轨</button>
+                    )}
+                    {m.type === 'audio' && (
+                      <>
+                        <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
+                          e.stopPropagation();
+                          handleAddAudioToTimeline(m, 'track_audio_main');
+                        }}>加到音频轨</button>
+                        <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
+                          e.stopPropagation();
+                          handleAddAudioToTimeline(m, 'track_bgm');
+                        }}>加到 BGM</button>
+                      </>
+                    )}
+                    {m.type === 'image' && (
+                      <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddImageToTimeline(m);
+                      }}>加到时间线</button>
+                    )}
                   </div>
                 )}
                 {m.missing && (

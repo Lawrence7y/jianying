@@ -11,7 +11,7 @@ import {
   sourceOutForRightTrim,
   type TrimBoundsInput,
 } from './timeline/timelineEditMath';
-import { clipAtTime, deleteClip, moveClip, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
+import { clipAtTime, createClip, deleteClip, moveClip, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
 import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
 
@@ -918,6 +918,70 @@ export default function TimelinePanel() {
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseLeave}
               onWheel={handleWheel}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const raw = e.dataTransfer.getData('application/aiedit-media');
+                if (!raw) return;
+                try {
+                  const data = JSON.parse(raw) as { mediaId: string; type: string; sourceIn: number; sourceOut: number; name: string };
+                  const rect = canvasRef.current?.getBoundingClientRect();
+                  if (!rect || !timeline) return;
+                  const dropX = e.clientX - rect.left - LABEL_WIDTH;
+                  const dropY = e.clientY - rect.top - RULER_HEIGHT;
+                  let time = Math.max(0, dropX / zoom);
+
+                  // Snap on drop
+                  if (snapEnabled) {
+                    const threshold = 0.3;
+                    const candidates = new Set<number>([0]);
+                    for (const tr of timeline.tracks) {
+                      for (const c of tr.clips) {
+                        candidates.add(c.timelineIn);
+                        candidates.add(c.timelineOut);
+                      }
+                    }
+                    for (const t of candidates) {
+                      if (Math.abs(time - t) < threshold) { time = t; break; }
+                    }
+                  }
+
+                  const heightScale = getTrackHeightScale(defaultTrackHeight);
+                  const th = (tp: string) => (BASE_TRACK_HEIGHTS[tp] || 40) * heightScale;
+                  let trackId = 'track_video_main';
+                  let y = 0;
+                  for (const t of timeline.tracks.filter(tv => tv.visible)) {
+                    if (dropY >= y && dropY < y + th(t.type)) {
+                      trackId = t.id;
+                      break;
+                    }
+                    y += th(t.type);
+                  }
+
+                  const clipType = data.type === 'audio' ? 'audio' : data.type === 'image' ? 'image' : 'video';
+                  if (trackId.includes('audio') && clipType !== 'audio') trackId = 'track_audio_main';
+                  if (trackId.includes('subtitle')) trackId = 'track_video_main';
+                  if (trackId.includes('bgm') && clipType === 'video') trackId = 'track_video_main';
+
+                  const tl = useProjectStore.getState().getTimeline();
+                  if (!tl) return;
+                  const result = createClip(tl, {
+                    trackId,
+                    mediaId: data.mediaId,
+                    type: clipType,
+                    sourceIn: data.sourceIn,
+                    sourceOut: Math.max(0.1, data.sourceOut),
+                    timelineIn: time,
+                  });
+                  useProjectStore.getState().applyPatch(result.patch);
+                  useProjectStore.getState().saveProject();
+                } catch {
+                  // ignore parse errors
+                }
+              }}
             />
             {tooltip && (
               <div
