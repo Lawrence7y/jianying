@@ -8,13 +8,19 @@ import { clipAtTime, moveClip } from '@core/timeline-model';
 import type { Clip, MediaClip } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
 
-const TRACK_HEIGHTS: Record<string, number> = {
+const BASE_TRACK_HEIGHTS: Record<string, number> = {
   video: 56,
   audio: 40,
   subtitle: 36,
   bgm: 40,
   image: 40,
 };
+
+function getTrackHeightScale(mode: string): number {
+  if (mode === 'small') return 0.75;
+  if (mode === 'large') return 1.5;
+  return 1;
+}
 
 const TRACK_COLORS: Record<string, string> = {
   video: '#e03a3a',
@@ -89,6 +95,14 @@ export default function TimelinePanel() {
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const media = projectFile?.media ?? [];
+
+  const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
+  const snapEnabled = useSettingsStore((s) => s.timeline.snap);
+  const defaultTrackHeight = useSettingsStore((s) => s.timeline.defaultTrackHeight);
+  const showVideoTrack = useSettingsStore((s) => s.timeline.showVideoTrack);
+  const showAudioTrack = useSettingsStore((s) => s.timeline.showAudioTrack);
+  const showSubtitleTrack = useSettingsStore((s) => s.timeline.showSubtitleTrack);
+  const playheadFollow = useSettingsStore((s) => s.timeline.playheadFollow);
 
   // Thumbnail cache (memory + localStorage base64 persistence)
   const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -191,7 +205,15 @@ export default function TimelinePanel() {
 
     ctx.clearRect(0, 0, width, height);
 
-    const trackList = timeline.tracks.filter((t) => t.visible);
+    const heightScale = getTrackHeightScale(defaultTrackHeight);
+    const trackHeight = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
+    const trackList = timeline.tracks.filter((t) => {
+      if (!t.visible) return false;
+      if (t.type === 'video' && !showVideoTrack) return false;
+      if (t.type === 'audio' && !showAudioTrack) return false;
+      if (t.type === 'subtitle' && !showSubtitleTrack) return false;
+      return true;
+    });
     let y = RULER_HEIGHT;
 
     // Ruler
@@ -219,11 +241,11 @@ export default function TimelinePanel() {
 
     // Tracks
     for (const track of trackList) {
-      const th = TRACK_HEIGHTS[track.type] || 40;
+      const th = trackHeight(track.type);
 
-      // Track label
-      ctx.fillStyle = '#f8f9fa';
-      ctx.fillRect(0, y, LABEL_WIDTH, th);
+        // Track label
+        ctx.fillStyle = '#f8f9fa';
+        ctx.fillRect(0, y, LABEL_WIDTH, th);
       ctx.strokeStyle = '#e5e7eb';
       ctx.strokeRect(0, y, LABEL_WIDTH, th);
       ctx.fillStyle = '#1a1a2e';
@@ -299,7 +321,7 @@ export default function TimelinePanel() {
       // find track Y
       let gy = RULER_HEIGHT;
       for (const t of trackList) {
-        const th = TRACK_HEIGHTS[t.type] || 40;
+        const th = trackHeight(t.type);
         if (t.id === drag.trackId) {
           ctx.setLineDash([4, 4]);
           ctx.strokeStyle = '#E60012';
@@ -323,7 +345,7 @@ export default function TimelinePanel() {
     ctx.lineTo(px, height);
     ctx.stroke();
 
-  }, [timeline, playhead, zoom, media, drag, thumbnailVersion]);
+  }, [timeline, playhead, zoom, media, drag, thumbnailVersion, defaultTrackHeight, showVideoTrack, showAudioTrack, showSubtitleTrack]);
 
   useEffect(() => {
     draw();
@@ -338,15 +360,39 @@ export default function TimelinePanel() {
     return () => observer.disconnect();
   }, [draw]);
 
+  // Playhead auto-scroll
+  useEffect(() => {
+    if (playheadFollow === 'off') return;
+    const container = containerRef.current;
+    if (!container) return;
+    const px = playhead * zoom;
+    const scrollLeft = container.scrollLeft;
+    const viewWidth = container.clientWidth;
+    const margin = 60; // px margin before scrolling
+    if (px < scrollLeft + margin) {
+      container.scrollLeft = Math.max(0, px - margin);
+    } else if (px > scrollLeft + viewWidth - margin) {
+      container.scrollLeft = px - viewWidth + margin;
+    }
+  }, [playhead, zoom, playheadFollow]);
+
   const findClipAtMouse = useCallback((clientX: number, clientY: number): { clip: Clip; trackId: string } | null => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect || !timeline) return null;
     const mouseX = clientX - rect.left;
     const mouseY = clientY - rect.top;
-    const trackList = timeline.tracks.filter((t) => t.visible);
+    const heightScale = getTrackHeightScale(defaultTrackHeight);
+    const trackHeight = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
+    const trackList = timeline.tracks.filter((t) => {
+      if (!t.visible) return false;
+      if (t.type === 'video' && !showVideoTrack) return false;
+      if (t.type === 'audio' && !showAudioTrack) return false;
+      if (t.type === 'subtitle' && !showSubtitleTrack) return false;
+      return true;
+    });
     let y = RULER_HEIGHT;
     for (const track of trackList) {
-      const th = TRACK_HEIGHTS[track.type] || 40;
+      const th = trackHeight(track.type);
       if (mouseY >= y && mouseY < y + th) {
         for (const clip of track.clips) {
           const cx = LABEL_WIDTH + clip.timelineIn * zoom;
@@ -390,7 +436,25 @@ export default function TimelinePanel() {
     if (drag?.active) {
       const deltaX = e.clientX - drag.startMouseX;
       const deltaTime = deltaX / zoom;
-      const newTime = Math.max(0, drag.startTimelineIn + deltaTime);
+      let newTime = Math.max(0, drag.startTimelineIn + deltaTime);
+      if (snapEnabled && tl) {
+        const threshold = 0.3; // seconds
+        const candidates = new Set<number>([0]);
+        for (const tr of tl.tracks) {
+          for (const c of tr.clips) {
+            if (c.id !== drag.clipId) {
+              candidates.add(c.timelineIn);
+              candidates.add(c.timelineOut);
+            }
+          }
+        }
+        for (const t of candidates) {
+          if (Math.abs(newTime - t) < threshold) {
+            newTime = t;
+            break;
+          }
+        }
+      }
       setDrag({ ...drag, currentTime: newTime });
       return;
     }
@@ -462,7 +526,6 @@ export default function TimelinePanel() {
     }
   }, [zoom, requestSeek, setActiveMediaId, drag]);
 
-  const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
     const mode = wheelZoomMode || 'ctrl';

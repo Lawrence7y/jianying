@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useProjectStore } from './store/projectStore';
+import { useSettingsStore } from './store/settingsStore';
 import AppShell from './components/layout/AppShell';
 import SaveGuard from './components/SaveGuard';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -22,11 +23,30 @@ function WelcomeOverlay({ onNew, onOpen, onDemo }: { onNew: () => void; onOpen: 
   );
 }
 
+function useAutoSave() {
+  const isDirty = useProjectStore((s) => s.isDirty);
+  const saveProject = useProjectStore((s) => s.saveProject);
+  const autoSave = useSettingsStore((s) => s.general.autoSave);
+  const intervalMin = useSettingsStore((s) => s.general.autoSaveIntervalMin);
+
+  useEffect(() => {
+    if (!autoSave || intervalMin <= 0) return;
+    const timer = setInterval(() => {
+      if (isDirty) {
+        saveProject().catch(() => {});
+      }
+    }, intervalMin * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [autoSave, intervalMin, isDirty, saveProject]);
+}
+
 export default function App() {
   const projectOpened = useProjectStore((s) => s.projectOpened);
   const createProject = useProjectStore((s) => s.createProject);
   const openProject = useProjectStore((s) => s.openProject);
   const [isDemoProject, setIsDemoProject] = useState(false);
+
+  useAutoSave();
 
   const openDemoProject = () => {
     const demoProject = createDemoProject();
