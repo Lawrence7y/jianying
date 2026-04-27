@@ -225,11 +225,28 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     }
   };
 
+  const handleBatchExport = async () => {
+    if (!projectFile) return;
+    const formats: Array<'mp4' | 'mp3' | 'wav'> = ['mp4', 'mp3'];
+    const results: string[] = [];
+    for (const f of formats) {
+      try {
+        const out = `${outputDir}/batch_${f}_${Date.now()}.${f}`;
+        const p = await exportVideo({ format: f, outputPath: out });
+        if (p) results.push(p);
+      } catch (e: any) {
+        results.push(`${f} 失败: ${e.message}`);
+      }
+    }
+    setExportStatus('success');
+    setStatusText(`批量导出完成: ${results.length} 个文件`);
+  };
+
   const handleStartExport = () => {
     if (exportTarget === 'jianying') {
       handleJianyingSkillExport();
     } else if (exportTarget === 'batch') {
-      alert('批量导出功能即将上线');
+      handleBatchExport();
     } else {
       handleExport();
     }
@@ -276,7 +293,19 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
           </SettingsRow>
         </>
       ) : exportTarget === 'batch' ? (
-        <div className="panel-placeholder">批量导出功能即将上线</div>
+        <>
+          <SettingsRow label="批量格式">
+            <div style={{ fontSize: 13, color: '#666' }}>
+              将依次导出 MP4（视频）和 MP3（音频）两种格式到同一目录
+            </div>
+          </SettingsRow>
+          <SettingsRow label="输出目录">
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input className="input" style={{ width: 240 }} value={outputDir} readOnly />
+              <button className="btn" onClick={handleSelectDir}>选择</button>
+            </div>
+          </SettingsRow>
+        </>
       ) : (
         <>
           <SettingsRow label="格式">

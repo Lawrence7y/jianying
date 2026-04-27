@@ -95,7 +95,7 @@ export default function ShortcutSettingsPage() {
                   onChange={(e) => updateShortcut(item.key, e.target.value)}
                   placeholder={item.default}
                 />
-                <span className="settings-row-status placeholder" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 500, background: '#f3f4f6', color: '#6b7280' }}>即将支持</span>
+                <span className="settings-row-status active" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 500, background: '#dcfce7', color: '#16a34a' }}>已绑定</span>
               </div>
             ))}
           </div>

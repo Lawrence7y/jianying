@@ -118,8 +118,10 @@ const payloadSchemas: Record<AiCommandType, PayloadSchema> = {
     includeAudio: { type: 'boolean', required: true },
   },
   export_audio_only: {
-    // TODO: define when audio-only export is fully specified
     outputPath: { type: 'string', required: true },
+    format: { type: 'string', required: true, enum: ['mp3', 'wav'] },
+    bitrate: { type: 'string' },
+    openFolderAfterExport: { type: 'boolean', required: true },
   },
   create_export_job: {
     targets: { type: 'array', arrayOf: 'string', required: true },

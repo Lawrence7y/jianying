@@ -11,7 +11,8 @@ export interface AiCommandExecutor {
 
 const IMPLEMENTED_TYPES = new Set([
   'create_clip_from_transcript', 'create_clips_from_ranges', 'delete_clip',
-  'trim_clip', 'reorder_clips', 'export_final_video', 'export_jianying_draft',
+  'trim_clip', 'split_clip', 'move_clip', 'reorder_clips',
+  'export_final_video', 'export_jianying_draft', 'export_audio_only',
 ]);
 
 export function createCommandExecutor(
@@ -19,7 +20,11 @@ export function createCommandExecutor(
   onAddClipFromTranscript?: (mediaId: string, sourceIn: number, sourceOut: number, timelineIn: number, text: string, ids: string[]) => void,
   onDeleteClip?: (clipIds: string[]) => void,
   onTrimClip?: (clipId: string, timelineOut: number) => void,
+  onSplitClip?: (clipId: string, time: number) => void,
+  onMoveClip?: (clipId: string, timelineIn: number) => void,
+  onReorderClips?: (trackId: string, clipIds: string[]) => void,
   onExportVideo?: () => void,
+  onExportAudio?: () => void,
   onExportJianying?: () => void,
 ): AiCommandExecutor {
   return {
@@ -97,10 +102,47 @@ export function createCommandExecutor(
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: '片段已裁剪' };
         }
+        case 'split_clip': {
+          const clipId = payload.clipId as string;
+          const time = payload.time as number;
+          if (!clipId || typeof time !== 'number') {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '参数不完整' });
+            return { commandId: command.id, status: 'failed', message: '分割参数不完整' };
+          }
+          onSplitClip?.(clipId, time);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已在 ${time.toFixed(2)}s 处分割片段` };
+        }
+        case 'move_clip': {
+          const clipId = payload.clipId as string;
+          const timelineIn = payload.timelineIn as number;
+          if (!clipId || typeof timelineIn !== 'number') {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '参数不完整' });
+            return { commandId: command.id, status: 'failed', message: '移动参数不完整' };
+          }
+          onMoveClip?.(clipId, timelineIn);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `片段已移动到 ${timelineIn.toFixed(2)}s` };
+        }
+        case 'reorder_clips': {
+          const trackId = payload.trackId as string;
+          const clipIds = payload.clipIds as string[];
+          if (!trackId || !clipIds || clipIds.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '参数不完整' });
+            return { commandId: command.id, status: 'failed', message: '重排参数不完整' };
+          }
+          onReorderClips?.(trackId, clipIds);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已重排 ${clipIds.length} 个片段` };
+        }
         case 'export_final_video':
           onExportVideo?.();
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: '已发起 MP4 导出任务' };
+        case 'export_audio_only':
+          onExportAudio?.();
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '已发起音频导出任务' };
         case 'export_jianying_draft':
           if (!onExportJianying) {
             addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '剪映导出回调未接入' });
