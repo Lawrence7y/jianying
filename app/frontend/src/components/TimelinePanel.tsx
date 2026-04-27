@@ -2,7 +2,6 @@ import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { useTimelineStore } from '../store/timelineStore';
 import { useUIStore } from '../store/uiStore';
 import { useProjectStore } from '../store/projectStore';
-import { useMediaPlayer } from '../hooks/useMediaPlayer';
 import { clipAtTime } from '@core/timeline-model';
 import type { Clip, MediaClip } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
@@ -22,6 +21,13 @@ const TRACK_COLORS: Record<string, string> = {
   bgm: '#8b5cf6',
   image: '#f59e0b',
 };
+
+/** Generate a consistent hue for each mediaId so different clips are visually distinct. */
+function mediaHue(mediaId: string): number {
+  let hash = 0;
+  for (let i = 0; i < mediaId.length; i++) hash = mediaId.charCodeAt(i) + ((hash << 5) - hash);
+  return Math.abs(hash) % 360;
+}
 
 const LABEL_WIDTH = 80;
 const RULER_HEIGHT = 24;
@@ -67,7 +73,7 @@ export default function TimelinePanel() {
   const setZoom = useTimelineStore((s) => s.setZoom);
   const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
   const projectFile = useProjectStore((s) => s.projectFile);
-  const { seekTo } = useMediaPlayer();
+  const requestSeek = useTimelineStore((s) => s.requestSeek);
 
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
   const media = projectFile?.media ?? [];
@@ -149,6 +155,9 @@ export default function TimelinePanel() {
           if (asset?.missing) {
             isMissing = true;
             color = '#E60012';
+          } else if (track.type === 'video') {
+            // Distinguish clips from different media sources
+            color = `hsl(${mediaHue(mc.mediaId)}, 70%, 45%)`;
           }
         }
 
@@ -211,8 +220,7 @@ export default function TimelinePanel() {
     if (!rect) return;
     const x = e.clientX - rect.left - LABEL_WIDTH;
     const time = Math.max(0, x / zoom);
-    setPlayhead(time);
-    seekTo(time);
+    requestSeek(time);
 
     const tl = useTimelineStore.getState().getTimeline();
     if (tl) {
@@ -221,7 +229,7 @@ export default function TimelinePanel() {
         setActiveMediaId(result.clip.mediaId, 'timeline');
       }
     }
-  }, [zoom, setPlayhead, seekTo, setActiveMediaId]);
+  }, [zoom, requestSeek, setActiveMediaId]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();

@@ -304,12 +304,173 @@ body {
   line-height: 1.6;
 }
 
-/* ─── Preview ──────────────────────────────────────────────────── */
+/* ─── Preview (Jianying-style Player) ──────────────────────────── */
 .preview-body {
-  gap: 10px;
-  padding: 12px;
+  gap: 0;
+  padding: 0;
+  background: #1a1a1a;
 }
 
+.preview-player-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #1a1a1a;
+  overflow: hidden;
+}
+
+/* Header */
+.preview-player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #222;
+  border-bottom: 1px solid #333;
+  flex-shrink: 0;
+}
+
+.preview-player-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #e0e0e0;
+}
+
+.preview-player-menu-btn {
+  background: none;
+  border: none;
+  color: #999;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.preview-player-menu-btn:hover {
+  color: #fff;
+  background: #333;
+}
+
+/* Viewport */
+.preview-player-viewport {
+  flex: 1;
+  position: relative;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.preview-player-video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: auto;
+}
+
+.preview-player-missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #1a1a2e;
+  color: #E60012;
+  font-size: 15px;
+  font-weight: 600;
+  z-index: 2;
+  gap: 6px;
+}
+
+/* Footer */
+.preview-player-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #222;
+  border-top: 1px solid #333;
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+.preview-player-time {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.preview-player-time .timecode {
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px;
+  color: #00d4ff;
+}
+
+.preview-player-time .timecode-dim {
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 12px;
+  color: #888;
+}
+
+.preview-player-play-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.preview-player-play-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.preview-player-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preview-player-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #999;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.preview-player-action-btn:hover {
+  color: #fff;
+  background: #333;
+}
+
+.preview-player-action-btn.active {
+  color: #00d4ff;
+  background: rgba(0, 212, 255, 0.1);
+}
+
+/* Legacy helpers */
 .preview-viewport {
   flex: 1;
   width: 100%;
@@ -334,6 +495,22 @@ body {
   font-family: 'Cascadia Code', 'Fira Code', monospace;
   font-size: 13px;
   color: var(--color-text-secondary);
+}
+
+/* ─── Timeline scrollbar ───────────────────────────────────────── */
+.workspace-timeline ::-webkit-scrollbar {
+  height: 8px;
+}
+.workspace-timeline ::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+.workspace-timeline ::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+  border-radius: 4px;
+}
+.workspace-timeline ::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
 }
 
 /* ─── AI Chat ──────────────────────────────────────────────────── */

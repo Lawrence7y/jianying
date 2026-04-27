@@ -212,6 +212,11 @@ export function moveClip(timeline: Timeline, input: MoveClipInput): { timeline: 
   found.clip.timelineIn = input.timelineIn;
   found.clip.timelineOut = input.timelineIn + duration;
 
+  // NOTE: When a clip is moved to a different timeline position, its sourceIn/sourceOut
+  // should remain unchanged because the content being shown is the same segment of the
+  // original media. Only timeline position changes. If future UI supports "slip" or
+  // "slide" operations, sourceIn may need adjustment here.
+
   if (input.targetTrackId && input.targetTrackId !== found.clip.trackId) {
     const targetTrack = findTrack(timeline2, input.targetTrackId);
     if (!targetTrack) throw new Error(`Target track not found: ${input.targetTrackId}`);

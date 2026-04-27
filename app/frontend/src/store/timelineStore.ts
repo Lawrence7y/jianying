@@ -7,10 +7,14 @@ interface TimelineUIState {
   playhead: Seconds;
   zoom: number; // pixels per second
   selectedClipId: string | null;
+  /** Timestamp for one-off seek requests (e.g. timeline click). PreviewPanel consumes this. */
+  seekRequest: number | null;
 
   setPlayhead: (t: Seconds) => void;
   setZoom: (z: number) => void;
   setSelectedClip: (id: string | null) => void;
+  requestSeek: (time: Seconds) => void;
+  clearSeekRequest: () => void;
 
   addClipFromTranscript: (
     mediaId: string,
@@ -30,10 +34,13 @@ export const useTimelineStore = create<TimelineUIState>((set, get) => ({
   playhead: 0,
   zoom: 50,
   selectedClipId: null,
+  seekRequest: null,
 
   setPlayhead: (t) => set({ playhead: t }),
   setZoom: (z) => set({ zoom: Math.max(10, Math.min(500, z)) }),
   setSelectedClip: (id) => set({ selectedClipId: id }),
+  requestSeek: (time) => set({ playhead: time, seekRequest: time }),
+  clearSeekRequest: () => set({ seekRequest: null }),
 
   addClipFromTranscript: (mediaId, trackId, sourceIn, sourceOut, timelineIn, text, transcriptSegmentIds) => {
     const store = useProjectStore.getState();

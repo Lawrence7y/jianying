@@ -8,7 +8,8 @@ export interface ClipAtTimeResult {
 export function clipAtTime(timeline: Timeline, time: Seconds): ClipAtTimeResult | null {
   const videoTrack = timeline.tracks.find((t) => t.type === 'video');
   if (!videoTrack) return null;
-  for (const clip of videoTrack.clips) {
+  const sorted = [...videoTrack.clips].sort((a, b) => a.timelineIn - b.timelineIn);
+  for (const clip of sorted) {
     if (time >= clip.timelineIn && time < clip.timelineOut) {
       const mc = clip as MediaClip;
       return {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useUIStore } from '../store/uiStore';
 import { useProjectStore } from '../store/projectStore';
 import { useTaskStore } from '../store/taskStore';
@@ -29,6 +29,20 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [exportStatus, setExportStatus] = useState<'idle' | 'running' | 'success' | 'failed'>('idle');
+
+  // Real-time export progress from taskStore
+  useEffect(() => {
+    if (!exporting) return;
+    const interval = setInterval(() => {
+      const tasks = useTaskStore.getState().getAllTasks();
+      const exportTask = tasks.find((t) => (t.type === 'export_video' || t.type === 'export_audio') && (t.status === 'running' || t.status === 'queued'));
+      if (exportTask) {
+        setProgress(exportTask.progress ?? 0);
+        setStatusText(exportTask.status);
+      }
+    }, 500);
+    return () => clearInterval(interval);
+  }, [exporting]);
 
   const settingsStore = useSettingsStore();
   const [preset, setPreset] = useState<'720p' | '1080p' | 'source'>(settingsStore.defaultPreset);
@@ -64,7 +78,7 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
       if (resultPath) {
         const api = window.electronAPI;
         if (api) {
-          const dir = resultPath.substring(0, resultPath.lastIndexOf('/'));
+          const dir = resultPath.replace(/\\/g, '/').substring(0, resultPath.replace(/\\/g, '/').lastIndexOf('/'));
           api.openPath(dir);
         }
       }
@@ -149,8 +163,8 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         targetVersion: 'jianying-windows-5.9',
       });
 
-      const skillRoot = 'E:\\AiProject\\skills\\jianying';
-      const pythonPath = 'python';
+      const skillRoot = settingsStore.integration.cliSkillPath || 'E:\\AiProject\\skills\\jianying';
+      const pythonPath = settingsStore.pythonPath || 'python';
 
       const script = generateJyProjectScript({
         model: compileResult.model,

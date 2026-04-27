@@ -174,7 +174,8 @@ export default function TextPanel() {
   };
 
   const handleTranscribe = async () => {
-    const videoMedia = media.find((m) => m.type === 'video');
+    const targetMediaId = activeMediaId || media.find((m) => m.type === 'video')?.id;
+    const videoMedia = media.find((m) => m.id === targetMediaId && m.type === 'video');
     if (!videoMedia) return;
 
     const settings = useSettingsStore.getState();

@@ -22,6 +22,8 @@ export default function AIChatPanel() {
   const mode = useAiCommandStore((s) => s.mode);
   const lastError = useAiCommandStore((s) => s.lastError);
   const undoLast = useAiCommandStore((s) => s.undoLast);
+  const useLLM = useAiCommandStore((s) => s.useLLM);
+  const togglePlanner = useAiCommandStore((s) => s.togglePlanner);
 
   const canUndo = hasUndo();
 
@@ -37,7 +39,7 @@ export default function AIChatPanel() {
         <div className="panel-header-main">
           <span className="panel-title">AI 对话区</span>
           <span className="panel-subtitle">
-            {useAiCommandStore.getState().useLLM ? 'LLM 模式' : '规则模式'}
+            {useLLM ? 'LLM 模式' : '规则模式'}
           </span>
         </div>
       </div>
@@ -60,17 +62,17 @@ export default function AIChatPanel() {
             </div>
           )}
           {mode === 'planning' && (
-            <p style={{ color: useAiCommandStore.getState().useLLM ? '#8b5cf6' : '#6b7280' }}>
-              {useAiCommandStore.getState().useLLM ? 'LLM 思考中...' : '生成计划中...'}
+            <p style={{ color: useLLM ? '#8b5cf6' : '#6b7280' }}>
+              {useLLM ? 'LLM 思考中...' : '生成计划中...'}
             </p>
           )}
           {mode === 'executing' && <p style={{ color: '#3b82f6' }}>执行中...</p>}
           {mode === 'done' && <p style={{ color: '#16a34a' }}>✅ 操作完成</p>}
           {mode === 'error' && <p style={{ color: '#e03a3a' }}>❌ {lastError || '执行失败'}</p>}
-          {mode === 'error' && useAiCommandStore.getState().useLLM && (
+          {mode === 'error' && useLLM && (
             <button className="btn" onClick={() => {
-              useAiCommandStore.getState().togglePlanner();
-              useAiCommandStore.getState().parseAndPlan();
+              togglePlanner();
+              parseAndPlan();
             }} style={{ marginTop: 4, width: '100%' }}>改用规则模式重试</button>
           )}
         </div>

@@ -4,15 +4,11 @@ import PreviewPanel from '../components/PreviewPanel';
 import TextPanel from '../components/TextPanel';
 import AIChatPanel from '../components/AIChatPanel';
 import TimelinePanel from '../components/TimelinePanel';
-import WorkflowNav from '../components/WorkflowNav';
 import AiPlanPreview from '../components/AiPlanPreview';
 
 export default function MainWorkspace() {
   return (
     <div className="workspace">
-      {/* 5-Step Workflow Navigation */}
-      <WorkflowNav currentStep={3} />
-
       {/* 4-Panel Layout: Materials | Preview | Text | AI Chat */}
       <div className="workspace-panels">
         <div className="workspace-panel-col">

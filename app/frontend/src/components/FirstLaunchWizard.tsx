@@ -138,7 +138,17 @@ export default function FirstLaunchWizard() {
   const handleFinish = async () => {
     const api = window.electronAPI;
     if (api?.saveSettings) {
-      await api.saveSettings({ firstLaunchDone: true, firstLaunchVersion: '0.3.1' });
+      const existing = await api.loadSettings().catch(() => ({}));
+      await api.saveSettings({
+        ...existing,
+        firstLaunchDone: true,
+        firstLaunchVersion: '0.3.1',
+        integration: {
+          ...(existing as any)?.integration,
+          llmBaseUrl: llmBaseUrl || (existing as any)?.integration?.llmBaseUrl,
+          llmModel: llmModel || (existing as any)?.integration?.llmModel,
+        },
+      });
     }
     setVisible(false);
   };
@@ -363,8 +373,28 @@ export default function FirstLaunchWizard() {
               </div>
             </div>
             <div className="modal-footer" style={{ padding: '16px 0 0 0', borderTop: 'none' }}>
-              <button className="btn" onClick={() => setStep('complete')}>跳过使用规则模式</button>
-              <button className="btn btn-primary" onClick={() => setStep('complete')}>保存并继续</button>
+              <button className="btn" onClick={async () => {
+                const api = window.electronAPI;
+                if (api?.saveSettings) {
+                  const existing = await api.loadSettings().catch(() => ({}));
+                  await api.saveSettings({
+                    ...existing,
+                    integration: { ...(existing as any)?.integration, llmBaseUrl, llmModel },
+                  });
+                }
+                setStep('complete');
+              }}>跳过使用规则模式</button>
+              <button className="btn btn-primary" onClick={async () => {
+                const api = window.electronAPI;
+                if (api?.saveSettings) {
+                  const existing = await api.loadSettings().catch(() => ({}));
+                  await api.saveSettings({
+                    ...existing,
+                    integration: { ...(existing as any)?.integration, llmBaseUrl, llmModel },
+                  });
+                }
+                setStep('complete');
+              }}>保存并继续</button>
             </div>
           </>
         );

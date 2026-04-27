@@ -140,7 +140,6 @@ export const useUIStore = create<UIState>((set) => ({
 
   setActiveMediaId: (id, source) => set((s) => {
     if (s.activeMediaSource === 'user' && source !== 'user') return {};
-    if (s.activeMediaSource === 'timeline' && source === 'preview') return {};
     return { activeMediaId: id, activeMediaSource: source };
   }),
 }));
