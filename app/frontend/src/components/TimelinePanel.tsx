@@ -167,7 +167,8 @@ export default function TimelinePanel() {
 
   const canUndoTimeline = (undoRedo?.undoStack.length ?? 0) > 0;
   const canRedoTimeline = (undoRedo?.redoStack.length ?? 0) > 0;
-  const totalSecs = Math.max((timeline?.duration ?? 0) + 5, 30);
+  const maxMediaDuration = Math.max(0, ...media.map(m => m.duration ?? 0));
+  const totalSecs = Math.max(maxMediaDuration + 5, (timeline?.duration ?? 0) + 5, 30);
   const canvasMinWidth = Math.max(800, LABEL_WIDTH + totalSecs * zoom + 80);
 
   const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
