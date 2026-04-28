@@ -21,3 +21,6 @@ logs/
 *.tsbuildinfo
 
 frontend/electron/*.js
+frontend/electron/core/
+frontend/electron/frontend/
+core/**/*.js
