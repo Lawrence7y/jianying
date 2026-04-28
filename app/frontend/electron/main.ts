@@ -169,6 +169,48 @@ ipcMain.handle('media:getInfo', async (_event, filePath: string) => {
   }
 });
 
+// ─── Jianying Draft Import ─────────────────────────────────────────
+
+ipcMain.handle('jianying:importDraft', async () => {
+  const result = await dialog.showOpenDialog({
+    title: '打开剪映草稿目录',
+    properties: ['openDirectory'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const draftDir = result.filePaths[0];
+  try {
+    // Try to find and parse draft_content.json
+    const candidateFiles = [
+      path.join(draftDir, 'draft_content.json'),
+      path.join(draftDir, 'draft_info.json'),
+    ];
+    let draftData: any = null;
+    for (const f of candidateFiles) {
+      if (fs.existsSync(f)) {
+        const raw = fs.readFileSync(f, 'utf-8');
+        try { draftData = JSON.parse(raw); break; } catch { /* continue */ }
+      }
+    }
+    if (!draftData) {
+      // Try reading any .json files in the directory
+      const jsonFiles = fs.readdirSync(draftDir).filter(f => f.endsWith('.json'));
+      for (const f of jsonFiles) {
+        try {
+          const raw = fs.readFileSync(path.join(draftDir, f), 'utf-8');
+          draftData = JSON.parse(raw);
+          break;
+        } catch { /* continue */ }
+      }
+    }
+    if (!draftData) return { error: '未找到可解析的草稿文件', draftDir };
+
+    return { draftDir, draftData };
+  } catch (e: any) {
+    return { error: e.message, draftDir };
+  }
+});
+
 ipcMain.handle('dialog:importMedia', async () => {
   const result = await dialog.showOpenDialog({
     title: '导入素材',

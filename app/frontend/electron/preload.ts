@@ -39,6 +39,7 @@ export interface ElectronAPI {
   openUserGuide: () => Promise<{ ok: boolean; path?: string; error?: string }>;
   getAppVersion: () => Promise<string>;
   getMediaInfo: (filePath: string) => Promise<any>;
+  importJianyingDraft: () => Promise<any>;
 }
 
 const api: ElectronAPI = {
@@ -77,6 +78,7 @@ const api: ElectronAPI = {
   openUserGuide: () => ipcRenderer.invoke('help:openUserGuide'),
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   getMediaInfo: (filePath: string) => ipcRenderer.invoke('media:getInfo', filePath),
+  importJianyingDraft: () => ipcRenderer.invoke('jianying:importDraft'),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);
