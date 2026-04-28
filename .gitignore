@@ -3,6 +3,7 @@ build/
 dist/
 out/
 *.exe
+.worktrees/
 
 # Media / test data
 *.mp4
