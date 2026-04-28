@@ -1,90 +1,61 @@
-# Task Plan: AIEdit v1.0.0-preview.2 Phase 5 Preview UX Fixes
+# Task Plan: 产品定位重构 — 剪映 Skill AI 剪辑工作台
 
-## Goal
-Improve final preview usability without adding large features or weakening existing safety boundaries.
+## 目标
 
-## Current Phase
-Post-review finding fixes in progress
+将项目从"通用视频剪辑工作台"重构为"基于剪映 Skill 的 AI 剪辑草稿生成器"：
 
-## Phases
+1. **AI 是核心入口** — AI ChatPanel 成为主交互界面
+2. **多 LLM 支持** — 用户可配置多个大模型（名称+URL+Key+Model），随时切换
+3. **剪映草稿导入** — 支持打开已有剪映草稿目录，解析为内部时间线
+4. **预览优先** — 操作不脱离预览区
+5. **导出到剪映** — 默认导出目标为剪映草稿，FFmpeg 为辅
 
-### Phase 1: Resume Context
-- [x] Load Superpowers workflow instructions
-- [x] Run planning-with-files session catchup
-- [x] Read current planning/progress context
-- [x] Inspect Phase 5 target files
-- **Status:** complete
+## 阶段
 
-### Phase 2: Phase 5 UX Discovery
-- [x] Inspect AI settings API key entry
-- [x] Inspect Integration Settings diagnostic/help/API key areas
-- [x] Inspect ExportCenter failure state and recovery UI
-- [x] Inspect workspace layout CSS for small-window constraints
-- **Status:** complete
+### Phase 1: AI ChatPanel 升级为主入口 ✅
+- [x] 阅读现有 AIChatPanel, AiPlanPreview, aiCommandStore 代码
+- [ ] AIChatPanel 占满左侧面板区，显示更大历史记录和输入框
+- [ ] 快速指令按钮精简（与剪映导出/素材处理相关）
+- [ ] 规则模式支持"选中素材 → 生成草稿"的关键词指令
+- [ ] 状态在 PlanPreview / 执行中 / 完成状态之间清晰切换
+- **Status:** pending
 
-### Phase 3: Design Proposal
-- [x] Present conservative Phase 5 approaches
-- [x] Recommend the smallest preview-safe approach
-- [x] Get user approval before implementation
-- **Status:** complete
+### Phase 2: 多 LLM 配置
+- [ ] settingsStore 扩展支持 LLM 配置列表
+- [ ] 多 LLM 设置页面（名称/Base URL/API Key/Model 四元组）
+- [ ] AI ChatPanel 顶部显示当前 LLM，点击可切换
+- [ ] 切换后立即生效，不影响已有对话
+- **Status:** pending
 
-### Phase 4: Written Spec and Implementation Plan
-- [x] Save approved design to `docs/superpowers/specs/2026-04-27-preview2-phase5-preview-ux-design.md`
-- [x] Self-review spec for ambiguity and scope creep
-- [x] Save implementation plan to `docs/superpowers/plans/2026-04-27-preview2-phase5-preview-ux.md`
-- **Status:** complete
+### Phase 3: 剪映草稿导入
+- [ ] 新增 `jianying:importDraft` IPC handler
+- [ ] 解析剪映 `draft_content.json`（解密或读取 JSON）
+- [ ] 转换素材引用为内部 MediaAsset
+- [ ] 还原时间线片段 position/duration/source
+- [ ] 导入后可在时间线预览和修改
+- **Status:** pending
 
-### Phase 5: Implementation and Verification
-- [x] Implement only approved Phase 5 UX scope
-- [x] Add lightweight regression checks before or alongside implementation
-- [x] Run required validation commands
-- [x] Update QA/docs/release notes where needed
-- **Status:** complete
+### Phase 4: 预览优先工作区
+- [ ] PreviewPanel 始终可见，尺寸可调
+- [ ] 时间线编辑时预览实时跟随
+- [ ] 播放头与预览双向同步
+- **Status:** pending
 
-## Key Constraints
-| Constraint | Reason |
-|------------|--------|
-| No new large features | Phase 5 is preview usability polish |
-| API key must remain main-process only | Existing security requirement |
-| No LLM direct execution | Existing AI safety model |
-| No demo/mock media real export | Existing preview safety guarantee |
-| No architecture rewrite | User explicitly prohibited scope expansion |
+### Phase 5: 导出简化
+- [ ] ExportCenter 默认目标改为剪映草稿
+- [ ] "导出"按钮主操作：导出剪映草稿
+- [ ] FFmpeg MP4 列为次级选项（调试/快速预览用）
+- [ ] 导出完成后提示"在剪映中查看"
+- **Status:** pending
+
+## 约束
+| 约束 | 原因 |
+|------|------|
+| 不重写架构 | 用户明确要求 |
+| 不直接写加密 draft_content.json | 已有 Skill/JyProject 路线 |
+| API key 仅 Electron main | 安全底线 |
+| demo/mock 不能真实导出 | 已有 compatibility check |
 
 ## Findings
-| Finding | Impact | Candidate Fix |
-|---------|--------|---------------|
-| `AiSettingsPage` uses inline password input for API key | Safer than plain text, but still invites paste/echo in a crowded settings page | Replace with masked status + modal/prompt-style password dialog |
-| `IntegrationSettingsPage` uses `prompt()` for API key | Browser prompt UX is rough and less clear about secrecy | Use the same lightweight password dialog pattern |
-| `ExportCenter` has failed state but recovery actions are relatively low-emphasis | External users may not know to copy logs/export diagnostics after failure | Add clearer failed-state guidance and diagnostic/settings shortcuts |
-| AI settings expose placeholder-ish controls like auto rough cut/highlight sensitivity | Preview.2 only supports conservative rough-cut planning, not automatic high-light scoring | Clarify labels/status as preview preferences or move copy away from implying auto execution |
-| Workspace fixed 4-column grid can crowd small windows | Preview usability issue on laptops/small windows | Add CSS breakpoints to stack/resize panels without redesigning layout |
-
-## Errors Encountered
-| Error | Attempt | Resolution |
-|-------|---------|------------|
-
-## Follow-up Review: Five Phase Regression Check
-
-### Scope
-- [ ] Verify Phase 1 timeline editing did not regress timeline math, undo/redo, export input compilation, or project compatibility.
-- [ ] Verify Phase 2 subtitle clips do not mutate transcripts and do not overpromise MP4 subtitle burn-in.
-- [ ] Verify Phase 3 audio editing/export paths remain backward-compatible with video/audio-only exports.
-- [ ] Verify Phase 4 AI rough-cut remains PlanDiff/Confirm/Undo-only and does not bypass validator.
-- [ ] Verify Phase 5 UX/security polish does not leak API keys or break settings/export flows.
-- [ ] Record findings and validation evidence.
-
-### Status
-complete
-
-## Post-review Finding Fixes
-
-### Scope
-- [x] Fix AI Command undo so success keeps the pre-execution snapshot for rollback.
-- [x] Fix MP4/MOV export so compiled `audioSegments` are mixed into video output.
-- [x] Fix AI settings API key status to use redacted `hasApiKey` state.
-- [x] Fix `order='time'` multi-media segment add order to be globally chronological.
-- [x] Add RED regression assertions before production changes.
-- [x] Run focused and full validation after fixes.
-
-### Status
-complete
+| 发现 | 影响 | 方案 |
+|------|------|------|

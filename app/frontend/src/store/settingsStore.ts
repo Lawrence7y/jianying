@@ -81,6 +81,14 @@ export interface ShortcutSettings {
   shortcuts: Record<string, string>;
 }
 
+export interface LLMConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  active: boolean;
+}
+
 export interface IntegrationSettings {
   ffmpegPath: string;
   jianyingPath: string;
@@ -96,6 +104,7 @@ export interface IntegrationSettings {
   llmBaseUrl: string;
   llmModel: string;
   llmJsonMode: boolean;
+  llmConfigs: LLMConfig[];
   dependencyChecks: DependencyCheckResult[];
   lastDependencyCheckAt: string | null;
 }
@@ -229,6 +238,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     llmBaseUrl: '',
     llmModel: 'gpt-4o',
     llmJsonMode: true,
+    llmConfigs: [
+      { id: 'default', name: '默认 (OpenAI)', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', active: true },
+    ],
     dependencyChecks: [],
     lastDependencyCheckAt: null,
   },

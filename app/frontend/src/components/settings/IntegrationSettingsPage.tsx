@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSettingsStore } from '../../store/settingsStore';
+import { useSettingsStore, type LLMConfig } from '../../store/settingsStore';
 import SettingsPageLayout, { SettingsRow, Toggle } from './SettingsPageLayout';
 import DependencyPanel from '../DependencyPanel';
 import type { DependencyCheckResult } from '@core/project-model';
@@ -22,6 +22,7 @@ interface IntegrationFormState {
   llmBaseUrl: string;
   llmModel: string;
   llmJsonMode: boolean;
+  llmConfigs: LLMConfig[];
   dependencyChecks: DependencyCheckResult[];
   lastDependencyCheckAt: string | null;
 }
@@ -43,6 +44,7 @@ const DEFAULT_INTEGRATION: IntegrationFormState = {
   llmBaseUrl: '',
   llmModel: 'gpt-4o',
   llmJsonMode: true,
+  llmConfigs: [{ id: 'default', name: '默认 (OpenAI)', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', active: true }],
   dependencyChecks: [],
   lastDependencyCheckAt: null,
 };

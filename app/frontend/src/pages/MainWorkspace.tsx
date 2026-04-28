@@ -9,16 +9,14 @@ import AiPlanPreview from '../components/AiPlanPreview';
 export default function MainWorkspace() {
   return (
     <div className="workspace">
-      {/* 4-Panel Layout: Materials | Preview | Text | AI Chat */}
+      {/* 3-Panel: Media(+Text) | Preview | AI Chat (Jianying style) */}
       <div className="workspace-panels">
-        <div className="workspace-panel-col">
+        <div className="workspace-panel-col" style={{ gap: 8 }}>
           <MediaPanel />
+          <TextPanel />
         </div>
         <div className="workspace-panel-col">
           <PreviewPanel />
-        </div>
-        <div className="workspace-panel-col">
-          <TextPanel />
         </div>
         <div className="workspace-panel-col">
           <AIChatPanel />
