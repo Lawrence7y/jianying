@@ -120,6 +120,8 @@ export interface ProjectSettingsSnapshot {
     outputPath: string;
     attachJianyingDraft: boolean;
     attachCliSkillPackage: boolean;
+    autoOpenJianyingAfterExport?: boolean;        // 新增
+    jianyingConflictPolicy?: 'overwrite' | 'rename' | 'ask'; // 新增
   };
 }
 
