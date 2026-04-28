@@ -6,6 +6,8 @@ import { logMain } from './logger';
 import { startBackend, stopBackend } from './backendStarter';
 import { exportDiagnosticReport } from './diagnosticExporter';
 import type { DiagnosticExportContext } from './diagnosticExporter';
+import { classifyJianyingError, generateDiagnosticPackage } from '../../core/exporters/jianying/errorDiagnostics';
+import type { JianyingPreflightResult, StageResult, ExportStage } from '../../core/exporters/jianying/types';
 
 let mainWindow: BrowserWindow | null = null;
 let projectDirty = false;
@@ -452,12 +454,82 @@ ipcMain.handle('logger:renderer', async (_event: any, message: string) => {
   return true;
 });
 
-// ─── Jianying Skill Export ───────────────────────────────────────────
+// ─── Jianying Preflight ─────────────────────────────────────────────
+
+ipcMain.handle('jianying:preflight', async (_event, input: {
+  pythonPath: string;
+  skillRoot: string;
+  jianyingPath: string;
+}): Promise<JianyingPreflightResult> => {
+  const fs = require('fs');
+  const path = require('path');
+  const { spawnSync } = require('child_process');
+
+  const checks: JianyingPreflightResult['checks'] = [];
+
+  // Check 1: Python executable
+  const pythonExists = fs.existsSync(input.pythonPath) ||
+    spawnSync('where', ['python'], { encoding: 'utf-8', timeout: 5000 }).status === 0;
+  checks.push({
+    name: 'Python 可执行',
+    passed: pythonExists,
+    message: pythonExists ? `找到 Python: ${input.pythonPath}` : `未找到 Python: ${input.pythonPath}`,
+    fixSuggestion: pythonExists ? undefined : '请在设置 → 集成中配置正确的 Python 路径',
+  });
+
+  // Check 2: jy_wrapper module
+  const jyWrapperPath = path.join(input.skillRoot, 'scripts', 'jy_wrapper.py');
+  const jyWrapperExists = fs.existsSync(jyWrapperPath);
+  checks.push({
+    name: 'jy_wrapper 模块',
+    passed: jyWrapperExists,
+    message: jyWrapperExists ? `找到: ${jyWrapperPath}` : `未找到: ${jyWrapperPath}`,
+    fixSuggestion: jyWrapperExists ? undefined : '请检查 CLI/Skill 路径是否正确',
+  });
+
+  // Check 3: Jianying installation
+  const jianyingExePath = path.join(input.jianyingPath, 'JianyingPro.exe');
+  const jianyingExists = fs.existsSync(jianyingExePath);
+  checks.push({
+    name: '剪映安装',
+    passed: jianyingExists,
+    message: jianyingExists ? `找到: ${jianyingExePath}` : `未找到: ${jianyingExePath}`,
+    fixSuggestion: jianyingExists ? undefined : '请确认剪映已安装，并配置正确路径',
+  });
+
+  // Check 4: Version detection
+  let version: string | undefined;
+  let versionWarning: string | undefined;
+  if (jianyingExists) {
+    const detected = detectJianyingVersion(input.jianyingPath);
+    version = detected.version || undefined;
+    if (version) {
+      const majorMinor = version.split('.').slice(0, 2).join('.');
+      if (majorMinor !== '5.9') {
+        versionWarning = `检测到剪映 ${version}，当前正式支持 5.9（可尝试导出，但可能不兼容）`;
+      }
+    } else {
+      versionWarning = '无法检测剪映版本，将使用 5.9 兼容模式';
+    }
+  }
+
+  return {
+    ok: checks.every((c: { passed: boolean }) => c.passed),
+    checks,
+    version,
+    versionWarning,
+  };
+});
+
+// ─── Jianying Skill Export (Pipeline) ───────────────────────────────
 
 ipcMain.handle('jianying:export', async (_event, input: {
   script: string;
   pythonPath: string;
   draftName: string;
+  jianyingPath?: string;
+  conflictPolicy?: 'overwrite' | 'rename' | 'ask';
+  autoOpenJianying?: boolean;
 }) => {
   const tmpDir = os.tmpdir();
   const timestamp = Date.now();
@@ -465,27 +537,61 @@ ipcMain.handle('jianying:export', async (_event, input: {
   const scriptPath = path.join(tmpDir, `aiedit_jianying_draft_${safeName}_${timestamp}.py`);
   const logPath = path.join(tmpDir, `aiedit_jianying_draft_${safeName}_${timestamp}.log`);
 
+  const stages: StageResult[] = [];
+
+  function addStage(stage: ExportStage, success: boolean, message: string, detail?: any) {
+    stages.push({ stage, success, message, detail });
+    logMain(`[jianying:export] Stage ${stage}: ${success ? 'success' : 'failed'} — ${message}`);
+  }
+
+  // ─── Stage: scriptGen ─────────────────────────────────────────────
   try {
     fs.writeFileSync(scriptPath, input.script, 'utf-8');
+    addStage('scriptGen', true, `脚本已写入: ${scriptPath}`);
+  } catch (e: any) {
+    addStage('scriptGen', false, `写入脚本失败: ${e.message}`);
+    return { success: false, stages, error: e.message, scriptPath, logPath };
+  }
 
-    const result = require('child_process').spawnSync(
+  // ─── Stage: scriptValidate ────────────────────────────────────────
+  try {
+    const { spawnSync } = require('child_process');
+    const validateResult = spawnSync(
+      input.pythonPath || 'python',
+      ['-m', 'py_compile', scriptPath],
+      { encoding: 'utf-8', timeout: 10000 }
+    );
+    if (validateResult.status !== 0) {
+      addStage('scriptValidate', false, `脚本语法错误: ${validateResult.stderr?.slice(0, 200) || '未知'}`);
+      return { success: false, stages, error: '生成的脚本存在语法错误', scriptPath, logPath };
+    }
+    addStage('scriptValidate', true, '脚本语法检查通过');
+  } catch (e: any) {
+    addStage('scriptValidate', false, `语法检查失败: ${e.message}`);
+    // Continue anyway — py_compile may not be available
+  }
+
+  // ─── Stage: execute ───────────────────────────────────────────────
+  let stdout = '';
+  let stderr = '';
+  let exitCode: number | null = null;
+
+  try {
+    const { spawnSync } = require('child_process');
+    const result = spawnSync(
       input.pythonPath || 'python',
       [scriptPath],
       { timeout: 120000, encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 }
     );
 
-    const stdout = (result.stdout || '').trim();
-    const stderr = (result.stderr || '').trim();
-
-    let draftPath: string | undefined;
-    const match = stdout.match(/DRAFT_PATH:(.+)/);
-    if (match) draftPath = match[1].trim();
+    stdout = (result.stdout || '').trim();
+    stderr = (result.stderr || '').trim();
+    exitCode = result.status;
 
     const logContent = [
       `Script: ${scriptPath}`,
       `Python: ${input.pythonPath || 'python'}`,
-      `ExitCode: ${result.status}`,
-      `DraftPath: ${draftPath || 'N/A'}`,
+      `ExitCode: ${exitCode}`,
       `--- STDOUT ---`,
       stdout || '(empty)',
       `--- STDERR ---`,
@@ -493,35 +599,166 @@ ipcMain.handle('jianying:export', async (_event, input: {
     ].join('\n');
     fs.writeFileSync(logPath, logContent, 'utf-8');
 
-    return {
-      success: result.status === 0,
-      draftPath,
-      scriptPath,
-      logPath,
-      exitCode: result.status,
-      stdout,
-      stderr,
-    };
+    if (exitCode !== 0) {
+      const errorAnalysis = classifyJianyingError(stderr || stdout);
+      addStage('execute', false, errorAnalysis.userMessage, { errorAnalysis, stderr, stdout });
+
+      // Generate diagnostic package
+      let diagnosticPackagePath: string | undefined;
+      try {
+        diagnosticPackagePath = generateDiagnosticPackage({
+          script: input.script,
+          stdout,
+          stderr,
+          exitCode,
+          errorAnalysis,
+        }, tmpDir);
+      } catch (diagErr: any) {
+        logMain(`[jianying:export] Diagnostic package generation failed: ${diagErr.message}`);
+      }
+
+      return {
+        success: false,
+        stages,
+        error: errorAnalysis.userMessage,
+        fixSuggestion: errorAnalysis.fixSuggestion,
+        scriptPath,
+        logPath,
+        diagnosticPackagePath,
+        exitCode,
+        stdout,
+        stderr,
+      };
+    }
+
+    addStage('execute', true, 'Python 脚本执行成功');
   } catch (e: any) {
-    return {
-      success: false,
-      scriptPath,
-      logPath,
-      exitCode: null,
-      stdout: '',
-      stderr: e.message || 'Unknown error',
-      error: e.message || 'Unknown error',
-    };
+    addStage('execute', false, `执行异常: ${e.message}`);
+    return { success: false, stages, error: e.message, scriptPath, logPath };
   }
+
+  // ─── Stage: verify ────────────────────────────────────────────────
+  let draftPath: string | undefined;
+  const draftMatch = stdout.match(/DRAFT_PATH:(.+)/);
+  if (draftMatch) {
+    draftPath = draftMatch[1].trim();
+    if (fs.existsSync(draftPath)) {
+      addStage('verify', true, `草稿已生成: ${draftPath}`);
+    } else {
+      addStage('verify', false, `草稿路径返回但文件不存在: ${draftPath}`);
+    }
+  } else {
+    addStage('verify', false, '脚本未返回 DRAFT_PATH，草稿可能未生成');
+  }
+
+  // ─── Auto open Jianying ───────────────────────────────────────────
+  if (input.autoOpenJianying && input.jianyingPath && draftPath) {
+    try {
+      const { shell } = require('electron');
+      const jianyingExe = path.join(input.jianyingPath, 'JianyingPro.exe');
+      if (fs.existsSync(jianyingExe)) {
+        shell.openPath(jianyingExe);
+        logMain(`[jianying:export] Auto-opened JianyingPro`);
+      }
+    } catch (openErr: any) {
+      logMain(`[jianying:export] Auto-open failed: ${openErr.message}`);
+    }
+  }
+
+  return {
+    success: true,
+    draftPath,
+    scriptPath,
+    logPath,
+    exitCode,
+    stdout,
+    stderr,
+    stages,
+  };
 });
+
+function detectJianyingVersion(jianyingPath: string): { version: string | null; source: string } {
+  const fs = require('fs');
+  const path = require('path');
+
+  // Strategy 1: version.json
+  const versionJsonPath = path.join(jianyingPath, 'version.json');
+  if (fs.existsSync(versionJsonPath)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(versionJsonPath, 'utf-8'));
+      if (data.version || data.appVersion) {
+        return { version: data.version || data.appVersion, source: 'version.json' };
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Strategy 2: resources/app/package.json (Electron app version)
+  const pkgPath = path.join(jianyingPath, 'resources', 'app', 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+      if (data.version) {
+        return { version: data.version, source: 'package.json' };
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Strategy 3: Directory name hint
+  const dirName = path.basename(jianyingPath).toLowerCase();
+  const versionMatch = dirName.match(/(\d+\.\d+(?:\.\d+)?)/);
+  if (versionMatch) {
+    return { version: versionMatch[1], source: 'directory_name' };
+  }
+
+  return { version: null, source: 'unknown' };
+}
 
 // ─── LLM Planner ──────────────────────────────────────────────────────
 
 function normalizeBaseUrl(url: string): string { return url.replace(/\/+$/, ''); }
 
-const LLM_SYSTEM_PROMPT = '你是一个视频剪辑时间线助手。你只能输出 JSON，不得输出其他任何内容。可用的命令类型（仅限 6 种）: create_clip_from_transcript, delete_clip, trim_clip, create_clips_from_ranges, export_final_video, export_jianying_draft。规则: 如果用户意图不明确，status 设为 "needs_clarification"。如果无法完成，status 设为 "unsupported"。不要输出 Markdown，只输出纯 JSON。delete_clip 命令 requiresConfirmation 必须为 true。导出类命令只能单独成 plan。不得生成 shell/Python/任意代码。所有修改需用户确认后才执行。';
+const DEFAULT_LLM_SYSTEM_PROMPT = `你是一个视频剪辑时间线助手。你只能输出 JSON，不得输出其他任何内容。
 
-ipcMain.handle('llm:plan', async (_event, input: { userPrompt: string; plannerContext: any }) => {
+输出格式必须是合法的 JSON 对象：
+{
+  "status": "ready" | "needs_clarification" | "unsupported",
+  "summary": "string",
+  "commands": [
+    {
+      "type": "命令类型",
+      "payload": { ... },
+      "requiresConfirmation": true/false
+    }
+  ],
+  "warnings": ["string"],
+  "risks": ["string"]
+}
+
+可用的可执行命令类型（仅限以下 6 种；粗剪也必须用这些安全命令表达）:
+- create_clip_from_transcript: 选择 transcript 片段或添加到时间线
+- delete_clip: 删除片段，payload.clipIds (字符串数组)
+- trim_clip: 裁剪片段，payload.clipId + payload.timelineOut
+- create_clips_from_ranges: 按时间范围创建片段
+- export_final_video: 导出 MP4 视频
+- export_jianying_draft: 导出剪映草稿
+
+create_clips_from_ranges 命令格式示例:
+{"type": "create_clips_from_ranges", "payload": {"ranges": [{"mediaId": "素材id", "sourceIn": 0, "sourceOut": 10}], "targetTrackId": "track_video_main", "appendToTimeline": true}, "reason": "说明", "requiresConfirmation": true}
+
+严格规则:
+1. 你只能使用上述 6 种命令，不得使用任何其他命令
+2. 你不得生成、执行、或提及 shell 命令、Python 代码、系统命令
+3. 你不得生成任意代码。所有操作由用户在 UI 中手动确认后执行
+4. delete_clip 命令的 requiresConfirmation 必须为 true
+5. 导出类命令（export_final_video、export_jianying_draft）只能单独成 plan，不得与其他命令组合
+6. 如果用户意图不明确，status 设为 "needs_clarification"
+7. 如果用户请求操作无法完成，status 设为 "unsupported"
+8. 不要输出 Markdown，不要输出解释性文字，不要输出代码块标记，只输出纯 JSON
+9. 你对时间线内容的任何修改均需用户确认后才执行
+10. 如果用户要求"粗剪""按主题选片""按关键词选片"，优先输出 create_clip_from_transcript；不得输出 remove_silence、remove_filler_words、extract_highlights 或 compress_to_duration
+11. 如果用户要求"生成标题/摘要"，但没有可写入项目的字段，请返回 needs_clarification 或 unsupported，不要编造写入命令`;
+
+ipcMain.handle('llm:plan', async (_event, input: { userPrompt: string; plannerContext: any; systemPrompt?: string }) => {
   const settingsPath = path.join(app.getPath('userData'), 'config', 'settings.json');
   let settings: any = {};
   try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')); } catch {}
@@ -530,33 +767,55 @@ ipcMain.handle('llm:plan', async (_event, input: { userPrompt: string; plannerCo
   if (!llm.apiKey) return { success: false, statusCode: 401, error: 'API key not configured' };
   const baseUrl = normalizeBaseUrl(llm.baseUrl || 'https://api.openai.com/v1');
 
-  const body: any = {
-    model: llm.model || 'gpt-4o-mini', temperature: llm.temperature ?? 0.3, max_tokens: llm.maxTokens || 2000,
-    messages: [
-      { role: 'system', content: LLM_SYSTEM_PROMPT },
-      { role: 'user', content: input.userPrompt },
-    ],
-  };
-  if (llm.supportsJsonMode !== false) body.response_format = { type: 'json_object' };
+  const systemPrompt = input.systemPrompt || DEFAULT_LLM_SYSTEM_PROMPT;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), llm.timeout || 30000);
-  try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${llm.apiKey}` },
-      body: JSON.stringify(body), signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    const text = await response.text();
-    if (!response.ok) return { success: false, statusCode: response.status, error: text.slice(0, 200) };
-    const data = JSON.parse(text);
-    return { success: true, content: data.choices?.[0]?.message?.content || '' };
-  } catch (e: any) {
-    clearTimeout(timeout);
-    if (e.name === 'AbortError') return { success: false, statusCode: 0, error: 'Request timeout' };
-    return { success: false, statusCode: 0, error: e.message };
+  const makeRequest = async (useJsonMode: boolean): Promise<{ success: boolean; content?: string; statusCode?: number; error?: string }> => {
+    const body: any = {
+      model: llm.model || 'gpt-4o-mini', temperature: llm.temperature ?? 0.3, max_tokens: llm.maxTokens || 2000,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: input.userPrompt },
+      ],
+    };
+    if (useJsonMode && llm.supportsJsonMode !== false) body.response_format = { type: 'json_object' };
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), llm.timeout || 30000);
+    try {
+      logMain(`[llm:plan] Request to ${baseUrl}/chat/completions, model=${body.model}, jsonMode=${useJsonMode}`);
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${llm.apiKey}` },
+        body: JSON.stringify(body), signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const text = await response.text();
+      if (!response.ok) {
+        logMain(`[llm:plan] HTTP ${response.status}: ${text.slice(0, 200)}`);
+        return { success: false, statusCode: response.status, error: text.slice(0, 500) };
+      }
+      const data = JSON.parse(text);
+      const content = data.choices?.[0]?.message?.content || '';
+      logMain(`[llm:plan] Response received, content length=${content.length}`);
+      return { success: true, content };
+    } catch (e: any) {
+      clearTimeout(timeout);
+      if (e.name === 'AbortError') return { success: false, statusCode: 0, error: 'Request timeout' };
+      logMain(`[llm:plan] Request error: ${e.message}`);
+      return { success: false, statusCode: 0, error: e.message };
+    }
+  };
+
+  // First attempt with json_mode (if supported)
+  let result = await makeRequest(true);
+
+  // If 400 error and json_mode might be the cause, retry without it
+  if (!result.success && result.statusCode === 400 && llm.supportsJsonMode !== false) {
+    logMain('[llm:plan] Retrying without json_mode due to 400 error');
+    result = await makeRequest(false);
   }
+
+  return result;
 });
 
 ipcMain.handle('llm:testConnection', async () => {

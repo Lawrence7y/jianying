@@ -32,13 +32,14 @@ export interface ElectronAPI {
   saveSettings: (data: Record<string, unknown>) => Promise<boolean>;
   writeRendererLog: (message: string) => Promise<boolean>;
   jianyingExport: (input: { script: string; pythonPath: string; draftName: string }) => Promise<any>;
-  planWithLLM: (input: { userPrompt: string; plannerContext: any }) => Promise<any>;
+  planWithLLM: (input: { userPrompt: string; plannerContext: any; systemPrompt?: string }) => Promise<any>;
   testLLMConnection: () => Promise<any>;
   saveApiKey: (key: string) => Promise<boolean>;
   getApiKeyStatus: () => Promise<{ hasApiKey: boolean; apiKeyMasked: string }>;
   openUserGuide: () => Promise<{ ok: boolean; path?: string; error?: string }>;
   getAppVersion: () => Promise<string>;
   getMediaInfo: (filePath: string) => Promise<any>;
+  jianyingPreflight: (input: { pythonPath: string; skillRoot: string; jianyingPath: string }) => Promise<any>;
   importJianyingDraft: () => Promise<any>;
 }
 
@@ -71,13 +72,14 @@ const api: ElectronAPI = {
   saveSettings: (data: Record<string, unknown>) => ipcRenderer.invoke('settings:save', data),
   writeRendererLog: (message: string) => ipcRenderer.invoke('logger:renderer', message),
   jianyingExport: (input: { script: string; pythonPath: string; draftName: string }) => ipcRenderer.invoke('jianying:export', input),
-  planWithLLM: (input: { userPrompt: string; plannerContext: any }) => ipcRenderer.invoke('llm:plan', input),
+  planWithLLM: (input: { userPrompt: string; plannerContext: any; systemPrompt?: string }) => ipcRenderer.invoke('llm:plan', input),
   testLLMConnection: () => ipcRenderer.invoke('llm:testConnection'),
   saveApiKey: (key: string) => ipcRenderer.invoke('settings:saveApiKey', key),
   getApiKeyStatus: () => ipcRenderer.invoke('settings:getApiKeyStatus'),
   openUserGuide: () => ipcRenderer.invoke('help:openUserGuide'),
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   getMediaInfo: (filePath: string) => ipcRenderer.invoke('media:getInfo', filePath),
+  jianyingPreflight: (input) => ipcRenderer.invoke('jianying:preflight', input),
   importJianyingDraft: () => ipcRenderer.invoke('jianying:importDraft'),
 };
 
