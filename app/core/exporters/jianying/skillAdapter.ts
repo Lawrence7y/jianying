@@ -6,6 +6,8 @@ export interface SkillExportInput {
   pythonPath: string;
   width: number;
   height: number;
+  conflictPolicy?: 'overwrite' | 'rename';
+  existingDraftNames?: string[];
 }
 
 export interface SkillExportResult {
@@ -24,7 +26,18 @@ function sanitizeName(name: string): string {
 }
 
 export function generateJyProjectScript(input: SkillExportInput): string {
-  const draftName = sanitizeName(input.model.name || 'aiedit_draft');
+  let draftName = sanitizeName(input.model.name || 'aiedit_draft');
+
+  // Handle naming conflicts
+  if (input.conflictPolicy === 'rename' && input.existingDraftNames) {
+    let counter = 1;
+    let candidate = draftName;
+    while (input.existingDraftNames.includes(candidate)) {
+      candidate = `${draftName}_${counter}`;
+      counter++;
+    }
+    draftName = candidate;
+  }
 
   const clips: Array<{ path: string; sourceStart: number; duration: number; targetStart: number; track: string }> = [];
   const subtitles: Array<{ text: string; startTime: number; duration: number }> = [];
