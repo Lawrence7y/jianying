@@ -22,7 +22,6 @@ const payloadSchemas: Record<AiCommandType, PayloadSchema> = {
     paddingAfter: { type: 'number' },
   },
   create_clips_from_ranges: {
-    mediaId: { type: 'string', required: true },
     ranges: { type: 'array', required: true },
     targetTrackId: { type: 'string', required: true },
     appendToTimeline: { type: 'boolean', required: true },

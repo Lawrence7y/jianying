@@ -16,7 +16,7 @@ import { useProjectStore } from './projectStore';
 import { useUIStore } from './uiStore';
 import { useTimelineStore } from './timelineStore';
 import { useSettingsStore } from './settingsStore';
-import { addClipsFromSegments, deleteClip, trimClip } from '@core/timeline-model';
+import { addClipsFromSegments, createClip, deleteClip, trimClip } from '@core/timeline-model';
 import type { TimelinePatch } from '@core/timeline-model';
 import type { SelectedSegment } from '@core/project-model/projectTypes';
 
@@ -60,6 +60,8 @@ function buildContext(): PlannerContext {
     activeMediaId: ui.activeMediaId,
     selectedSegments: ui.selectedSegments,
     crossMediaCount: new Set(ui.selectedSegments.map(s => s.mediaId)).size,
+    // V0.8: media list for LLM create_clips_from_ranges
+    media: (ps.projectFile?.media ?? []).map(m => ({ id: m.id, name: m.name, type: m.type, duration: m.duration })),
   };
 }
 
@@ -103,8 +105,10 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   confirmPlan: () => {
     const { currentPlan } = get();
     if (!currentPlan || currentPlan.status !== 'ready') return;
-    if (currentPlan.commands.length === 0 && currentPlan.generatedText) {
-      addTrace(currentPlan.id, 'executor', 'generated text suggestions shown without project mutation');
+    if (currentPlan.commands.length === 0) {
+      if (currentPlan.generatedText) {
+        addTrace(currentPlan.id, 'executor', 'generated text suggestions shown without project mutation');
+      }
       set({ mode: 'done', lastError: null });
       return;
     }
@@ -163,6 +167,24 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
         const { exportVideo } = await import('../services/exportService');
         await exportVideo({ format: 'mp4' });
       },
+      onAddClipsFromRanges: (ranges) => {
+        let tl = ps.getTimeline();
+        if (!tl) return;
+        let currentMaxOut = Math.max(0, ...tl.tracks.flatMap((t) => t.clips.map((c) => c.timelineOut)));
+        for (const range of ranges) {
+          const result = createClip(tl, {
+            trackId: 'track_video_main',
+            mediaId: range.mediaId,
+            type: 'video',
+            sourceIn: range.sourceIn || 0,
+            sourceOut: Math.max(0.1, range.sourceOut),
+            timelineIn: currentMaxOut,
+          });
+          ps.applyPatch(result.patch);
+          tl = ps.getTimeline() ?? tl;
+          currentMaxOut = Math.max(0, ...tl.tracks.flatMap((t) => t.clips.map((c) => c.timelineOut)));
+        }
+      },
       onExportJianying: async () => {
         // Jianying Skill/JyProject export via LLM plan
         const pf = ps.projectFile;
@@ -207,15 +229,24 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
     // Atomic execution with rollback
     (async () => {
       let failedAt = -1;
+      let failReason = '';
       for (let i = 0; i < currentPlan.commands.length; i++) {
         try {
           const result = await executor.execute(currentPlan.commands[i], context);
-          if (result.status !== 'success') { failedAt = i; break; }
-        } catch { failedAt = i; break; }
+          if (result.status !== 'success') {
+            failedAt = i;
+            failReason = result.message || '';
+            break;
+          }
+        } catch (e: any) {
+          failedAt = i;
+          failReason = e?.message || String(e);
+          break;
+        }
       }
 
       if (failedAt >= 0) {
-        addTrace(currentPlan.id, 'rollback', `命令 ${failedAt} 失败，回滚到 before snapshot`);
+        addTrace(currentPlan.id, 'rollback', `命令 ${failedAt} 失败，回滚到 before snapshot`, { reason: failReason });
         const snap = getSnapshot();
         if (snap && ps.projectFile) {
           ps.projectFile.timeline = snap.timeline;
@@ -223,7 +254,10 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
           useUIStore.getState().setSelectedTranscriptIds(snap.selectedTranscriptIds || []);
         }
         clearSnapshot();
-        set({ mode: 'error', lastError: `第 ${failedAt + 1} 条命令执行失败，已自动回滚` });
+        const displayError = failReason
+          ? `第 ${failedAt + 1} 条命令失败: ${failReason}`
+          : `第 ${failedAt + 1} 条命令执行失败，已自动回滚`;
+        set({ mode: 'error', lastError: displayError });
         return;
       }
 

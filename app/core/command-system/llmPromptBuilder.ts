@@ -52,6 +52,12 @@ export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
   const clipCount = clips.length;
   const clipDuration = clips.reduce((sum: number, c: any) => sum + ((c.timelineOut - c.timelineIn) || 0), 0);
 
+  // Build usable media list for the LLM
+  const mediaArr = ctx.media || [];
+  const mediaList = mediaArr.length > 0
+    ? `可用素材列表 (id, 名称, 类型, 时长秒):\n` + mediaArr.map((m) => `  ${m.id} | ${m.name} | ${m.type} | ${(m.duration || 10).toFixed(1)}s`).join('\n')
+    : '无可用素材';
+
   const userPromptBuilt = [
     `项目名称: ${ctx.projectName}`,
     `转写概要: ${segmentCount} 个片段，前 3 个: ${transcriptPreview || '(空)'}`,
@@ -62,6 +68,8 @@ export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
     `转写数量: ${ctx.transcriptCount ?? 0}`,
     `当前激活素材: ${ctx.activeMediaId || '(无)'}`,
     `跨素材已选: ${ctx.selectedSegments?.length ?? 0} 个 segment (${ctx.crossMediaCount ?? 0} 个素材)`,
+    ``,
+    mediaList,
     ``,
     `用户指令: ${userPrompt}`,
   ].join('\n');

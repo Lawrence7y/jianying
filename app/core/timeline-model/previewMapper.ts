@@ -40,7 +40,7 @@ export function findNextVideoClip(
   const clips = [...videoTrack.clips].sort((a, b) => a.timelineIn - b.timelineIn);
   for (const clip of clips) {
     const mc = clip as MediaClip;
-    if (mc.timelineIn > time) return mc;
+    if (mc.timelineIn >= time) return mc;
   }
   return null;
 }

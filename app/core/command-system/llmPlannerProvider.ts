@@ -25,7 +25,7 @@ function wrapIntoPlan(data: any, userPrompt: string): AiCommandPlan {
   return {
     id: nextPlanId(), status: data.status, userPrompt,
     summary: data.summary, commands,
-    warnings: data.warnings, risks: data.risks,
+    warnings: data.warnings || [], risks: data.risks || [],
     requiresConfirmation: true,
     requiresDoubleConfirm: hasHighRisk,
     createdAt: new Date().toISOString(),
@@ -44,7 +44,7 @@ export const llmPlannerProvider: CommandPlannerProvider = {
     // Call via Electron IPC
     let result: { success: boolean; content?: string; statusCode?: number; error?: string };
     try {
-      result = await (window as any).electronAPI.planWithLLM({ userPrompt, plannerContext: input.context });
+      result = await (window as any).electronAPI.planWithLLM({ userPrompt, systemPrompt, plannerContext: input.context });
     } catch (e: any) {
       addTrace('llm', 'planner', `IPC failed: ${e.message}`);
       throw e;
@@ -65,20 +65,30 @@ export const llmPlannerProvider: CommandPlannerProvider = {
     let finalData: any;
     if (!parseResult.ok) {
       addTrace('llm', 'planner', `Parse failed: ${parseResult.error}, repairing`);
+      addTrace('llm', 'planner', `Raw LLM output (first 300 chars): ${(result.content || '').slice(0, 300)}`);
       const repair = buildRepairPrompt(result.content || '', parseResult.error || '');
       // repair uses the same IPC but with repair prompt
-      let repairResult: { success: boolean; content?: string };
+      let repairResult: { success: boolean; content?: string; statusCode?: number; error?: string };
       try {
         repairResult = await (window as any).electronAPI.planWithLLM({
           userPrompt: repair.userPrompt,
+          systemPrompt: repair.systemPrompt,
           plannerContext: { projectOpened: false, projectName: '', hasMedia: false, timeline: null, transcripts: [], selectedTranscriptIds: [], selectedClipIds: [], hasSkillExport: false },
         });
-      } catch {
-        throw new Error('LLM 输出解析失败，修复也失败');
+      } catch (e: any) {
+        addTrace('llm', 'planner', `Repair IPC failed: ${e.message}`);
+        throw new Error(`LLM 输出解析失败，修复请求也失败: ${e.message}`);
       }
-      if (!repairResult.success || !repairResult.content) throw new Error('修复失败');
+      if (!repairResult.success) {
+        addTrace('llm', 'planner', `Repair LLM failed: ${repairResult.error}`);
+        throw new Error(`修复失败: ${repairResult.error || '未知错误'}`);
+      }
+      if (!repairResult.content) throw new Error('修复失败: LLM 返回空内容');
       const repaired = parseLlmResponse(repairResult.content, VALID_COMMAND_TYPES);
-      if (!repaired.ok || !repaired.data) throw new Error('修复后仍无法解析');
+      if (!repaired.ok || !repaired.data) {
+        addTrace('llm', 'planner', `Repair parse failed: ${repaired.error}, raw: ${(repairResult.content || '').slice(0, 200)}`);
+        throw new Error(`修复后仍无法解析: ${repaired.error || '未知错误'}`);
+      }
       finalData = repaired.data;
     } else {
       finalData = parseResult.data!;

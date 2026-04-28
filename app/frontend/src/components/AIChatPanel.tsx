@@ -5,9 +5,8 @@ import { useUIStore } from '../store/uiStore';
 import { hasUndo } from '@core/command-system';
 
 const QUICK_COMMANDS = [
-  { label: '📦 生成剪映草稿', cmd: '使用全部素材生成剪映草稿并导出' },
+  { label: '📦 生成剪映草稿', cmd: '导出剪映草稿' },
   { label: '✂️ 关键词粗剪', cmd: '根据关键词"重点"生成粗剪' },
-  { label: '🎬 导出草稿', cmd: '导出剪映草稿' },
   { label: '📄 生成标题', cmd: '生成标题和摘要' },
 ];
 
@@ -153,7 +152,7 @@ export default function AIChatPanel() {
               <p style={{ fontWeight: 600, fontSize: 12, color: '#92400e', marginBottom: 4 }}>
                 📋 {currentPlan.summary}
               </p>
-              {currentPlan.warnings.map((w, i) => (
+              {currentPlan.warnings?.map((w, i) => (
                 <p key={i} style={{ fontSize: 11, color: '#b45309' }}>⚠️ {w}</p>
               ))}
               {currentPlan.requiresDoubleConfirm && (
@@ -181,25 +180,11 @@ export default function AIChatPanel() {
         {/* Quick Actions */}
         <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
           <button
-            className="btn btn-primary"
-            style={{ flex: 1, fontSize: 11, padding: '4px 8px' }}
-            onClick={() => {
-              const prompt = '导出剪映草稿';
-              setPrompt(prompt);
-              setTimeout(() => {
-                const store = useAiCommandStore.getState();
-                if (store.userPrompt === prompt && store.mode === 'idle') store.parseAndPlan();
-              }, 50);
-            }}
-          >
-            🎬 导出到剪映
-          </button>
-          <button
             className="btn"
-            style={{ fontSize: 11, padding: '4px 8px' }}
+            style={{ flex: 1, fontSize: 11, padding: '4px 8px' }}
             onClick={() => { toggleExport(); }}
           >
-            ⚙️ 导出中心
+            🎬 导出中心
           </button>
         </div>
 

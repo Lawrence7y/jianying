@@ -58,6 +58,7 @@ function computePlanDiff(plan: AiCommandPlan | null): PlanDiff | null {
 export default function AiPlanPreview() {
   const plan = useAiCommandStore((s) => s.currentPlan);
   const mode = useAiCommandStore((s) => s.mode);
+  const lastError = useAiCommandStore((s) => s.lastError);
   const confirmPlan = useAiCommandStore((s) => s.confirmPlan);
   const cancelPlan = useAiCommandStore((s) => s.cancelPlan);
 
@@ -68,6 +69,11 @@ export default function AiPlanPreview() {
       <div className="modal" style={{ width: 400 }}>
         <div className="modal-header"><h2>AI 操作计划</h2></div>
         <div className="modal-body">
+          {lastError && (
+            <div style={{ marginBottom: 10, padding: 8, borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca', fontSize: 11, color: '#991b1b', lineHeight: 1.4 }}>
+              {lastError}
+            </div>
+          )}
           {plan.status === 'needs_clarification' && (
             <p style={{ color: '#ca8a04' }}>{plan.clarificationMessage}</p>
           )}
@@ -77,9 +83,9 @@ export default function AiPlanPreview() {
           {plan.status === 'ready' && (
             <>
               <p style={{ fontWeight: 500 }}>{plan.summary}</p>
-              {plan.warnings.length > 0 && (
+              {plan.warnings?.length > 0 && (
                 <div style={{ marginTop: 8, fontSize: 12, color: '#ca8a04' }}>
-                  {plan.warnings.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}
+                  {plan.warnings?.map((w: string, i: number) => <div key={i}>⚠ {w}</div>)}
                 </div>
               )}
               {plan.roughCut && (
@@ -128,7 +134,7 @@ export default function AiPlanPreview() {
                 );
               })()}
               <div style={{ marginTop: 8, fontSize: 11, color: '#6b7280' }}>
-                {plan.commands.length} 条命令
+                {plan.commands.length > 0 ? `${plan.commands.length} 条命令` : '无操作命令 — 以上信息仅供查看'}
               </div>
             </>
           )}
@@ -137,9 +143,9 @@ export default function AiPlanPreview() {
           <button className="btn" onClick={cancelPlan}>
             {plan.status === 'ready' ? '取消' : '关闭'}
           </button>
-          {plan.status === 'ready' && (
+          {plan.status === 'ready' && plan.commands.length > 0 && (
             <button className="btn btn-primary" onClick={confirmPlan}>
-              {plan.commands.length === 0 ? '知道了' : plan.requiresDoubleConfirm ? '确认执行（高风险）' : '确认执行'}
+              {plan.requiresDoubleConfirm ? '确认执行（高风险）' : '确认执行'}
             </button>
           )}
         </div>

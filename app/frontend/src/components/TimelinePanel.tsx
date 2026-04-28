@@ -1038,7 +1038,7 @@ export default function TimelinePanel() {
           >
             <canvas
               ref={canvasRef}
-              style={{ width: canvasMinWidth, height: '100%', minWidth: 800, cursor: 'crosshair' }}
+              style={{ width: canvasMinWidth, height: '100%', minWidth: 800, minHeight: 120, cursor: 'crosshair', display: 'block' }}
               onClick={handleCanvasClick}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}

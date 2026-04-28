@@ -29,6 +29,8 @@ export interface PlannerContext {
   activeMediaId?: string | null;
   selectedSegments?: SelectedSegment[];
   crossMediaCount?: number;
+  // V0.8: media list for LLM clip creation
+  media?: Array<{ id: string; name: string; type: string; duration?: number }>;
 }
 
 function nextPlanId(): string { return `plan_${Date.now().toString(36)}`; }
@@ -142,7 +144,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   const lower = prompt.toLowerCase().trim();
 
   const allPlannerSegments = flattenSegments(ctx);
-  const asksRoughCut = lower.includes('粗剪') || lower.includes('生成时间线') || lower.includes('做成时间线');
+  const asksRoughCut = lower.includes('粗剪') || lower.includes('生成时间线') || lower.includes('做成时间线') || lower.includes('自动剪辑') || lower.includes('帮我剪辑') || lower.includes('做一个视频');
 
   if ((lower.includes('关键词') || lower.includes('包含')) && asksRoughCut) {
     const keyword = quotedText(prompt);
@@ -208,7 +210,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   }
 
   // "添加到时间线"
-  if (lower.includes('添加到时间线') || lower.includes('加入时间线') || lower.includes('生成片段')) {
+  if (lower.includes('添加到时间线') || lower.includes('加入时间线') || lower.includes('生成片段') || lower.includes('做成片段') || lower.includes('添加片段')) {
     if (ctx.selectedTranscriptIds.length === 0) return clarification(`请先在文本区选中要添加的句子。`);
     const plan = readyPlan(prompt, `将 ${ctx.selectedTranscriptIds.length} 个选中片段添加到时间线`, [{
       id: nextCommandId(), type: 'create_clip_from_transcript',
@@ -267,7 +269,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   }
 
   // "导出 MP4"
-  if (lower.includes('导出 mp4') || lower.includes('导出视频') || lower.includes('导出成片')) {
+  if (lower.includes('导出 mp4') || lower.includes('导出视频') || lower.includes('导出成片') || lower.includes('生成视频') || lower.includes('做视频')) {
     if (!ctx.timeline || ctx.timeline.tracks.flatMap((t: any) => t.clips).length === 0) return clarification(`时间线为空，无法导出。`);
     const plan = readyPlan(prompt, '导出 MP4 成片', [{
       id: nextCommandId(), type: 'export_final_video',
@@ -280,7 +282,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   }
 
   // "导出剪映草稿"
-  if (lower.includes('导出剪映草稿') || lower.includes('导出草稿')) {
+  if (lower.includes('导出剪映草稿') || lower.includes('导出草稿') || lower.includes('生成剪映草稿')) {
     if (!ctx.timeline || ctx.timeline.tracks.flatMap((t: any) => t.clips).length === 0) return clarification(`时间线为空，无法导出。`);
     if (!ctx.hasSkillExport) return clarification(`剪映 Skill 未配置或不可用。`);
     const plan = readyPlan(prompt, '导出剪映草稿', [{
@@ -430,7 +432,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   // fallback
   const plan: AiCommandPlan = {
     id: nextPlanId(), status: 'unsupported', userPrompt: prompt, summary: '', commands: [],
-    clarificationMessage: '暂不支持该指令。支持的指令：选择包含XX的句子、添加到时间线、删除第N个片段、清空时间线、剪成N秒、导出MP4、导出剪映草稿。',
+    clarificationMessage: '暂不支持该指令。支持的指令：选择包含XX的句子、添加到时间线/生成片段、删除第N个片段、清空时间线、剪成N秒、导出MP4/视频、导出剪映草稿/生成剪映草稿。建议切换到 LLM 模式以支持更自然的语言。',
     warnings: [], risks: [], requiresConfirmation: false, createdAt: new Date().toISOString(),
   };
   addTrace(plan.id, 'planner', `无法匹配任何规则: "${prompt}"`);

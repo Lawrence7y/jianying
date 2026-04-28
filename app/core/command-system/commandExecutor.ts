@@ -22,6 +22,7 @@ export interface AiCommandExecutorCallbacks {
   onExportVideo?: () => void | Promise<void>;
   onExportAudio?: () => void | Promise<void>;
   onExportJianying?: () => void | Promise<void>;
+  onAddClipsFromRanges?: (ranges: Array<{mediaId: string; sourceIn: number; sourceOut: number}>) => void;
 }
 
 const IMPLEMENTED_TYPES = new Set([
@@ -45,6 +46,7 @@ export function createCommandExecutor(
     onExportVideo,
     onExportAudio,
     onExportJianying,
+    onAddClipsFromRanges,
   } = callbacks;
 
   function resolveSelectedSegments(ids: string[], context: CommandContext): SelectedSegment[] {
@@ -177,6 +179,20 @@ export function createCommandExecutor(
           onReorderClips?.(trackId, clipIds);
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: `已重排 ${clipIds.length} 个片段` };
+        }
+        case 'create_clips_from_ranges': {
+          const ranges = payload.ranges as Array<{mediaId: string; sourceIn: number; sourceOut: number}>;
+          if (!ranges || ranges.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无素材范围' });
+            return { commandId: command.id, status: 'failed', message: 'ranges 不能为空' };
+          }
+          if (!onAddClipsFromRanges) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '回调未接入' });
+            return { commandId: command.id, status: 'failed', message: '自动添加素材功能未接入' };
+          }
+          onAddClipsFromRanges(ranges);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已添加 ${ranges.length} 个素材片段` };
         }
         case 'export_final_video':
           await onExportVideo?.();
