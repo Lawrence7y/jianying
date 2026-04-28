@@ -10,10 +10,10 @@ interface ExportTargetCardProps {
 }
 
 const targetMeta: Record<ExportTarget, { title: string; description: string; icon: React.ElementType }> = {
-  video: { title: '成片视频', description: '导出为 MP4/MOV 格式', icon: Film },
-  audio: { title: '音频', description: '导出为 MP3/WAV 格式', icon: Music },
-  jianying: { title: '剪映草稿', description: '导出到剪映编辑', icon: Sparkles },
-  batch: { title: '批量导出', description: '批量处理多个项目', icon: Layers },
+  jianying: { title: '剪映草稿', description: '导出到剪映专业版编辑', icon: Sparkles },
+  video: { title: '本地视频 (MP4)', description: '导出为 MP4/MOV 文件', icon: Film },
+  audio: { title: '本地音频 (MP3)', description: '导出为 MP3/WAV 文件', icon: Music },
+  batch: { title: '批量导出', description: '一次生成多个格式', icon: Layers },
 };
 
 export default function ExportTargetCard({ target, selected, onClick }: ExportTargetCardProps) {

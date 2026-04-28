@@ -1,15 +1,14 @@
 import React, { useState } from 'react';
 import { useAiCommandStore } from '../store/aiCommandStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { useUIStore } from '../store/uiStore';
 import { hasUndo } from '@core/command-system';
 
 const QUICK_COMMANDS = [
-  { label: '📦 剪映草稿', cmd: '使用全部素材生成剪映草稿并导出' },
+  { label: '📦 生成剪映草稿', cmd: '使用全部素材生成剪映草稿并导出' },
   { label: '✂️ 关键词粗剪', cmd: '根据关键词"重点"生成粗剪' },
-  { label: '🎬 导出剪映', cmd: '导出剪映草稿' },
+  { label: '🎬 导出草稿', cmd: '导出剪映草稿' },
   { label: '📄 生成标题', cmd: '生成标题和摘要' },
-  { label: '⏱️ 紧凑剪辑', cmd: '把时间线压缩到30秒' },
-  { label: '🗑️ 删除静音', cmd: '删除所有静音片段' },
 ];
 
 const CAPABILITIES = ['素材导入', 'AI 粗剪计划', '添加/删除片段', '导出剪映草稿', '导出 MP4'];
@@ -32,6 +31,8 @@ export default function AIChatPanel() {
   const useLLM = useAiCommandStore((s) => s.useLLM);
   const togglePlanner = useAiCommandStore((s) => s.togglePlanner);
   const currentPlan = useAiCommandStore((s) => s.currentPlan);
+  const toggleExport = useUIStore((s) => s.toggleExport);
+  const setCurrentView = useUIStore((s) => s.setCurrentView);
 
   const integration = useSettingsStore((s) => s.integration);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -175,6 +176,31 @@ export default function AIChatPanel() {
               )}
             </div>
           )}
+        </div>
+
+        {/* Quick Actions */}
+        <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+          <button
+            className="btn btn-primary"
+            style={{ flex: 1, fontSize: 11, padding: '4px 8px' }}
+            onClick={() => {
+              const prompt = '导出剪映草稿';
+              setPrompt(prompt);
+              setTimeout(() => {
+                const store = useAiCommandStore.getState();
+                if (store.userPrompt === prompt && store.mode === 'idle') store.parseAndPlan();
+              }, 50);
+            }}
+          >
+            🎬 导出到剪映
+          </button>
+          <button
+            className="btn"
+            style={{ fontSize: 11, padding: '4px 8px' }}
+            onClick={() => { toggleExport(); }}
+          >
+            ⚙️ 导出中心
+          </button>
         </div>
 
         {/* Undo */}

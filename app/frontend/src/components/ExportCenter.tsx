@@ -17,7 +17,7 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   const projectFile = useProjectStore((s) => s.projectFile);
   const { createTask, markRunning, markSuccess, markFailed, updateProgress } = useTaskStore();
 
-  const [exportTarget, setExportTarget] = useState<'video' | 'audio' | 'jianying' | 'batch'>('video');
+  const [exportTarget, setExportTarget] = useState<'jianying' | 'video' | 'audio' | 'batch'>('jianying');
   const [draftName, setDraftName] = useState(projectFile?.project.name || '');
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [compatReport, setCompatReport] = useState<any>(null);
@@ -212,7 +212,7 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   };
 
   const handleReset = () => {
-    setExportTarget('video');
+    setExportTarget('jianying');
     setDraftName(projectFile?.project.name || '');
     setIncludeSubtitles(true);
     setCompatReport(null);
@@ -454,9 +454,9 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         </div>
         <div className="export-center-page-body">
           <div className="export-targets-row">
+            <ExportTargetCard target="jianying" selected={exportTarget === 'jianying'} onClick={() => setExportTarget('jianying')} />
             <ExportTargetCard target="video" selected={exportTarget === 'video'} onClick={() => setExportTarget('video')} />
             <ExportTargetCard target="audio" selected={exportTarget === 'audio'} onClick={() => setExportTarget('audio')} />
-            <ExportTargetCard target="jianying" selected={exportTarget === 'jianying'} onClick={() => setExportTarget('jianying')} />
             <ExportTargetCard target="batch" selected={exportTarget === 'batch'} onClick={() => setExportTarget('batch')} />
           </div>
           <div className="settings-group">
@@ -481,9 +481,9 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         </div>
         <div className="modal-body">
           <div className="export-targets-row">
+            <ExportTargetCard target="jianying" selected={exportTarget === 'jianying'} onClick={() => setExportTarget('jianying')} />
             <ExportTargetCard target="video" selected={exportTarget === 'video'} onClick={() => setExportTarget('video')} />
             <ExportTargetCard target="audio" selected={exportTarget === 'audio'} onClick={() => setExportTarget('audio')} />
-            <ExportTargetCard target="jianying" selected={exportTarget === 'jianying'} onClick={() => setExportTarget('jianying')} />
             <ExportTargetCard target="batch" selected={exportTarget === 'batch'} onClick={() => setExportTarget('batch')} />
           </div>
           <div className="settings-group">
