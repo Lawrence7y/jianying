@@ -100,3 +100,32 @@ export interface DraftWriteInput {
   includeSubtitles: boolean;
   dryRun: boolean;
 }
+
+// ─── Export Pipeline Stage ─────────────────────────────────────────
+
+export type ExportStage =
+  | 'preflight'
+  | 'compile'
+  | 'scriptGen'
+  | 'scriptValidate'
+  | 'execute'
+  | 'verify';
+
+export interface StageResult {
+  stage: ExportStage;
+  success: boolean;
+  message: string;
+  detail?: any;
+}
+
+export interface JianyingPreflightResult {
+  ok: boolean;
+  checks: Array<{
+    name: string;
+    passed: boolean;
+    message?: string;
+    fixSuggestion?: string;
+  }>;
+  version?: string;
+  versionWarning?: string;
+}
