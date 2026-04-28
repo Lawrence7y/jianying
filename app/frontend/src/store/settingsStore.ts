@@ -75,6 +75,7 @@ export interface ExportSettingsGroup {
   attachJianyingDraft: boolean;
   attachCliSkill: boolean;
   backgroundExportPolicy: string;
+  autoOpenJianyingAfterExport: boolean;
 }
 
 export interface ShortcutSettings {
@@ -142,13 +143,13 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   provider: 'mock',
   whisperServiceUrl: 'http://127.0.0.1:8000',
   modelSize: 'base',
-  pythonPath: 'python',
-  cachePath: '',
+  pythonPath: 'C:\\Program Files\\Python311\\python.exe',
+  cachePath: 'C:\\Users\\26707\\AppData\\Local\\aiedit\\cache',
   cacheMaxSizeGB: 20,
   defaultFormat: 'mp4',
   defaultPreset: '1080p',
   defaultCodec: 'h264',
-  defaultExportPath: '',
+  defaultExportPath: 'C:\\Users\\26707\\Desktop\\aiedit-exports',
   audioBitrate: '192',
   audioSampleRate: '48000',
   general: {
@@ -219,15 +220,16 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     attachJianyingDraft: false,
     attachCliSkill: false,
     backgroundExportPolicy: 'auto',
+    autoOpenJianyingAfterExport: true,
   },
   shortcuts: {
     shortcuts: {},
   },
   integration: {
-    ffmpegPath: '',
-    jianyingPath: '',
-    cliSkillPath: '',
-    pythonEnvPath: '',
+    ffmpegPath: 'C:\\ffmpeg\\ffmpeg-8.1-essentials_build\\bin\\ffmpeg.exe',
+    jianyingPath: 'C:\\Users\\26707\\AppData\\Local\\JianyingPro\\Apps\\JianyingPro.exe',
+    cliSkillPath: 'E:\\AiProject\\skills\\jianying',
+    pythonEnvPath: 'C:\\Program Files\\Python311\\python.exe',
     whisperServicePath: '',
     localModelDir: '',
     externalPluginDir: '',

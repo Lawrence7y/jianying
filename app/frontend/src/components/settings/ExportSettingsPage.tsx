@@ -12,6 +12,7 @@ const DEFAULT_EXPORT = {
   attachJianyingDraft: false,
   attachCliSkill: false,
   backgroundExportPolicy: 'auto',
+  autoOpenJianyingAfterExport: true,
 };
 
 export default function ExportSettingsPage() {
@@ -175,6 +176,10 @@ export default function ExportSettingsPage() {
 
       <SettingsRow label="CLI/Skill 工程包导出" status="stored_only">
         <Toggle checked={exportSettings.attachCliSkill} onChange={(v) => updateExport({ attachCliSkill: v })} />
+      </SettingsRow>
+
+      <SettingsRow label="导出剪映草稿后自动打开剪映" status="active">
+        <Toggle checked={exportSettings.autoOpenJianyingAfterExport ?? true} onChange={(v) => updateExport({ autoOpenJianyingAfterExport: v })} />
       </SettingsRow>
 
       <SettingsRow label="后台导出策略" status="stored_only">
