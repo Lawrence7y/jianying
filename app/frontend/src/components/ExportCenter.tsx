@@ -29,6 +29,12 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [exportStatus, setExportStatus] = useState<'idle' | 'running' | 'success' | 'failed'>('idle');
+  const [preflightResult, setPreflightResult] = useState<any>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [currentStage, setCurrentStage] = useState<string>('');
+  const [exportStages, setExportStages] = useState<any[]>([]);
+  const [diagnosticPackagePath, setDiagnosticPackagePath] = useState<string | null>(null);
+  const [fixSuggestion, setFixSuggestion] = useState<string | null>(null);
 
   // Real-time export progress from taskStore
   useEffect(() => {
@@ -104,6 +110,25 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     }
   };
 
+  const runPreflight = async () => {
+    const api = window.electronAPI as any;
+    if (!api?.jianyingPreflight) return;
+
+    setPreflightLoading(true);
+    try {
+      const result = await api.jianyingPreflight({
+        pythonPath: settingsStore.integration.pythonEnvPath || settingsStore.pythonPath || '',
+        skillRoot: settingsStore.integration.cliSkillPath || '',
+        jianyingPath: settingsStore.integration.jianyingPath || '',
+      });
+      setPreflightResult(result);
+    } catch (e: any) {
+      setPreflightResult({ ok: false, checks: [{ name: '预检请求', passed: false, message: e.message }] });
+    } finally {
+      setPreflightLoading(false);
+    }
+  };
+
   const handleJianyingDebugExport = async () => {
     if (!projectFile) return;
     const report = checkJianyingCompatibility(projectFile);
@@ -153,9 +178,29 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
 
     const report = checkJianyingCompatibility(projectFile);
     if (!report.ok) {
-      alert(`无法导出:\n${report.errors.join('\n')}`);
+      setExportStatus('failed');
+      setStatusText(`兼容性检查未通过: ${report.errors.join('; ')}`);
       return;
     }
+
+    const skillRoot = settingsStore.integration.cliSkillPath;
+    const pythonPath = settingsStore.integration.pythonEnvPath || settingsStore.pythonPath || '';
+
+    if (!skillRoot) {
+      setExportStatus('failed');
+      setStatusText('剪映 Skill 路径未配置');
+      return;
+    }
+    if (!pythonPath) {
+      setExportStatus('failed');
+      setStatusText('Python 路径未配置');
+      return;
+    }
+
+    setExporting(true);
+    setProgress(0);
+    setStatusText('jianying-export');
+    setExportStatus('running');
 
     const { createTask, markRunning, markSuccess, markFailed, appendLog } = useTaskStore.getState();
     const task = createTask('export.jianying_draft');
@@ -167,13 +212,6 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         includeSubtitles,
         targetVersion: 'jianying-windows-5.9',
       });
-
-      const skillRoot = settingsStore.integration.cliSkillPath;
-      if (!skillRoot) {
-        markFailed(task.id, '请在 设置 → 集成 中配置 CLI/Skill 路径后再导出');
-        return;
-      }
-      const pythonPath = settingsStore.integration.pythonEnvPath || settingsStore.pythonPath || 'python';
 
       const script = generateJyProjectScript({
         model: compileResult.model,
@@ -197,17 +235,38 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
       if (result.success) {
         appendLog(task.id, `Draft created: ${result.draftPath || 'unknown'}`);
         appendLog(task.id, `Log: ${result.logPath}`);
+        if (result.stages) {
+          setExportStages(result.stages);
+          result.stages.forEach((s: any) => appendLog(task.id, `Stage ${s.stage}: ${s.message}`));
+        }
         markSuccess(task.id, `草稿导出成功: ${result.draftPath || ''}`);
+        setProgress(100);
+        setStatusText('success');
+        setExportStatus('success');
+        setExporting(false);
       } else {
         appendLog(task.id, `Exit code: ${result.exitCode}`);
         appendLog(task.id, `STDERR: ${result.stderr}`);
-        appendLog(task.id, `Script: ${result.scriptPath}`);
-        appendLog(task.id, `Log: ${result.logPath}`);
-        markFailed(task.id, result.stderr || result.error || 'Skill 导出失败');
+        if (result.stages) {
+          setExportStages(result.stages);
+          result.stages.forEach((s: any) => appendLog(task.id, `Stage ${s.stage}: ${s.message}`));
+        }
+        const errMsg = result.fixSuggestion
+          ? `${result.error}（${result.fixSuggestion}）`
+          : result.stderr || result.error || `Skill 导出失败 (exit code: ${result.exitCode})`;
+        markFailed(task.id, errMsg);
+        setFixSuggestion(result.fixSuggestion || null);
+        setDiagnosticPackagePath(result.diagnosticPackagePath || null);
+        setStatusText(errMsg);
+        setExportStatus('failed');
+        setExporting(false);
       }
     } catch (e: any) {
       appendLog(task.id, `Error: ${e.message}`);
       markFailed(task.id, e.message || 'Skill 导出异常');
+      setStatusText(e.message || 'Skill 导出异常');
+      setExportStatus('failed');
+      setExporting(false);
     }
   };
 
@@ -223,6 +282,12 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     setProgress(0);
     setStatusText('');
     setExportStatus('idle');
+    setPreflightResult(null);
+    setPreflightLoading(false);
+    setCurrentStage('');
+    setExportStages([]);
+    setDiagnosticPackagePath(null);
+    setFixSuggestion(null);
     setPreset(settingsStore.defaultPreset);
   };
 
@@ -242,6 +307,8 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
       task.type === 'export.jianying_draft'
     ));
   };
+
+  const latestExportTask = getLatestExportTask();
 
   const buildExportErrorText = () => {
     const lastExport = getLatestExportTask();
@@ -308,6 +375,37 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     <>
       {exportTarget === 'jianying' ? (
         <>
+          {/* Preflight Panel */}
+          {exportTarget === 'jianying' && (
+            <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>环境预检</span>
+                <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={runPreflight} disabled={preflightLoading}>
+                  {preflightLoading ? '检测中...' : '重新检测'}
+                </button>
+              </div>
+              {preflightResult ? (
+                <div style={{ fontSize: 11, lineHeight: 1.8 }}>
+                  {preflightResult.checks.map((c: any, i: number) => (
+                    <div key={i} style={{ color: c.passed ? '#16a34a' : '#e03a3a' }}>
+                      {c.passed ? '✓' : '✗'} {c.name}: {c.message}
+                      {c.fixSuggestion && <span style={{ color: '#ca8a04', marginLeft: 4 }}>({c.fixSuggestion})</span>}
+                    </div>
+                  ))}
+                  {preflightResult.versionWarning && (
+                    <div style={{ color: '#ca8a04', marginTop: 4 }}>⚠ {preflightResult.versionWarning}</div>
+                  )}
+                  {!preflightResult.ok && (
+                    <div style={{ marginTop: 6, fontSize: 11, color: '#e03a3a' }}>
+                      环境检查未通过，请修复以上问题后再导出。
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: 11, color: '#6b7280' }}>点击"重新检测"验证导出环境</div>
+              )}
+            </div>
+          )}
           <SettingsRow label="草稿名称">
             <input
               className="input"
@@ -409,6 +507,11 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
 
   const progressContent = (
     <>
+      {exporting && exportTarget === 'jianying' && exportStages.length > 0 && (
+        <div style={{ marginBottom: 6, fontSize: 11, color: '#3b82f6' }}>
+          当前阶段: {exportStages[exportStages.length - 1]?.message || '执行中...'}
+        </div>
+      )}
       {exporting && (
         <div className="export-progress">
           <div className="progress-bar">
@@ -418,15 +521,24 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         </div>
       )}
       {exportStatus === 'failed' && (
-        <div style={{ marginTop: 10, padding: 12, border: '1px solid #fecaca', borderRadius: 8, background: '#fef2f2', color: '#7f1d1d', fontSize: 12, lineHeight: 1.6 }}>
-          <p style={{ fontWeight: 700, marginBottom: 4 }}>导出没有完成</p>
-          <p>可能原因：FFmpeg/Python/剪映路径未配置、素材路径失效、编码器不可用，或输出目录不可写。</p>
-          <p>建议：先复制错误信息，再到“设置 → 集成”执行一键检测；如果要反馈问题，请导出诊断包，不要填写 API Key。</p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-            <button className="btn" onClick={handleCopyExportError}>复制错误信息</button>
-            <button className="btn" onClick={handleExportDiagnosticFromFailure}>导出诊断包</button>
-            <button className="btn" onClick={handleOpenIntegrationSettings}>打开集成设置</button>
-          </div>
+        <div style={{ marginTop: 10, padding: 10, borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca', fontSize: 12, color: '#991b1b' }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>导出失败</div>
+          <div>{statusText}</div>
+          {fixSuggestion && (
+            <div style={{ marginTop: 6, color: '#b45309' }}>建议: {fixSuggestion}</div>
+          )}
+          {diagnosticPackagePath && (
+            <button
+              className="btn"
+              style={{ marginTop: 8, fontSize: 11 }}
+              onClick={async () => {
+                const api = window.electronAPI;
+                if (api) await api.openPath(diagnosticPackagePath);
+              }}
+            >
+              查看诊断包
+            </button>
+          )}
         </div>
       )}
     </>
