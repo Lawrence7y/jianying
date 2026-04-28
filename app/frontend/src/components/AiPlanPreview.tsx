@@ -78,7 +78,10 @@ export default function AiPlanPreview() {
             <p style={{ color: '#ca8a04' }}>{plan.clarificationMessage}</p>
           )}
           {plan.status === 'unsupported' && (
-            <p style={{ color: '#e03a3a' }}>{plan.clarificationMessage}</p>
+            <div>
+              <p style={{ color: '#e03a3a' }}>{plan.clarificationMessage || '暂不支持该指令'}</p>
+              {plan.summary && <p style={{ marginTop: 8, color: '#6b7280', fontSize: 12 }}>Summary: {plan.summary}</p>}
+            </div>
           )}
           {plan.status === 'ready' && (
             <>
@@ -133,10 +136,23 @@ export default function AiPlanPreview() {
                   </div>
                 );
               })()}
+              {plan.commands.length === 0 && !plan.roughCut && !plan.generatedText && (
+                <div style={{ marginTop: 8, padding: 10, borderRadius: 6, background: '#fefce8', border: '1px solid #fde68a', fontSize: 12, color: '#92400e' }}>
+                  <p>⚠️ AI 返回了空计划（无操作命令）</p>
+                  <p style={{ marginTop: 4, fontSize: 11 }}>可能原因：LLM 无法将您的指令映射到可用操作，或返回的命令类型不被支持。</p>
+                  <p style={{ marginTop: 4, fontSize: 11 }}>建议：尝试使用更具体的指令（如"导出剪映草稿"），或切换到规则模式。</p>
+                </div>
+              )}
               <div style={{ marginTop: 8, fontSize: 11, color: '#6b7280' }}>
                 {plan.commands.length > 0 ? `${plan.commands.length} 条命令` : '无操作命令 — 以上信息仅供查看'}
               </div>
             </>
+          )}
+          {plan.status !== 'ready' && plan.status !== 'needs_clarification' && plan.status !== 'unsupported' && (
+            <div style={{ color: '#e03a3a' }}>
+              <p>未知计划状态: {plan.status}</p>
+              <p style={{ fontSize: 11, marginTop: 4 }}>请查看开发者控制台获取更多信息。</p>
+            </div>
           )}
         </div>
         <div className="modal-footer">

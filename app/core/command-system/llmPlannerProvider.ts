@@ -22,12 +22,21 @@ function nextPlanId(): string { return `plan_${Date.now().toString(36)}`; }
 function wrapIntoPlan(data: any, userPrompt: string): AiCommandPlan {
   const commands = data.commands || [];
   const hasHighRisk = commands.some((cmd: any) => HIGH_RISK_COMMANDS.includes(cmd.type));
+  const status = data.status || 'unsupported';
+  let clarificationMessage = data.clarificationMessage;
+  if (status === 'unsupported' && !clarificationMessage) {
+    clarificationMessage = 'AI 无法处理该指令。支持的指令包括：选择文本片段、添加到时间线、删除片段、裁剪、导出视频/剪映草稿等。建议切换到规则模式或使用更具体的描述。';
+  }
+  if (status === 'needs_clarification' && !clarificationMessage) {
+    clarificationMessage = 'AI 需要更多信息才能理解您的意图，请补充描述。';
+  }
   return {
-    id: nextPlanId(), status: data.status, userPrompt,
-    summary: data.summary, commands,
+    id: nextPlanId(), status, userPrompt,
+    summary: data.summary || '', commands,
     warnings: data.warnings || [], risks: data.risks || [],
     requiresConfirmation: true,
     requiresDoubleConfirm: hasHighRisk,
+    clarificationMessage,
     createdAt: new Date().toISOString(),
   };
 }

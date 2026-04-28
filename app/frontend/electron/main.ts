@@ -6,8 +6,21 @@ import { logMain } from './logger';
 import { startBackend, stopBackend } from './backendStarter';
 import { exportDiagnosticReport } from './diagnosticExporter';
 import type { DiagnosticExportContext } from './diagnosticExporter';
-import { classifyJianyingError, generateDiagnosticPackage } from '../../core/exporters/jianying/errorDiagnostics';
-import type { JianyingPreflightResult, StageResult, ExportStage } from '../../core/exporters/jianying/types';
+const { classifyJianyingError, generateDiagnosticPackage } = require('../../core/exporters/jianying/errorDiagnostics');
+// Type-only imports for Jianying export types (loaded via require at runtime)
+interface JianyingPreflightResult {
+  ok: boolean;
+  checks: Array<{ name: string; passed: boolean; message?: string; fixSuggestion?: string }>;
+  version?: string;
+  versionWarning?: string;
+}
+type ExportStage = 'preflight' | 'compile' | 'scriptGen' | 'scriptValidate' | 'execute' | 'verify';
+interface StageResult {
+  stage: ExportStage;
+  success: boolean;
+  message: string;
+  detail?: any;
+}
 
 let mainWindow: BrowserWindow | null = null;
 let projectDirty = false;

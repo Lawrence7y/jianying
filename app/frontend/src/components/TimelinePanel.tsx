@@ -970,7 +970,7 @@ export default function TimelinePanel() {
         ) : (
           <div
             ref={containerRef}
-            style={{ width: '100%', flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', position: 'relative' }}
+            style={{ width: '100%', flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'auto', position: 'relative' }}
             onDragOver={(e) => {
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
