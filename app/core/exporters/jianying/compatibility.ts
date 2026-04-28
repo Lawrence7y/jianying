@@ -3,12 +3,16 @@ import type { JianyingCompatibilityReport } from './types';
 export function checkJianyingCompatibility(project: {
   timeline?: any;
   media?: any[];
-}, options?: { multiSourceSupported?: boolean }): JianyingCompatibilityReport {
+}, options?: { 
+  multiSourceSupported?: boolean;
+  targetVersion?: string;
+}): JianyingCompatibilityReport {
   const errors: string[] = [];
   const warnings: string[] = [];
   const unsupportedFeatures: string[] = [];
 
-  const multiSourceSupported = options?.multiSourceSupported ?? false; // default unknown=false → block
+  const multiSourceSupported = options?.multiSourceSupported ?? true; // AIEdit supports multi-source drafts by default
+  const targetVersion = options?.targetVersion ?? 'jianying-windows-5.9';
 
   const timeline = project.timeline;
   const media = project.media ?? [];
@@ -63,10 +67,9 @@ export function checkJianyingCompatibility(project: {
       if (clip.mediaId) videoMediaIds.add(clip.mediaId);
     }
     if (videoMediaIds.size > 1) {
-      if (!multiSourceSupported) {
-        errors.push('当前剪映 Skill 版本不支持多素材草稿');
-      }
-      warnings.push(`多素材草稿 (${videoMediaIds.size} 个素材)，多素材支持状态: ${multiSourceSupported ? '已支持' : 'unknown/false'}`);
+      // Phase: multi-source support is now considered experimental
+      // Only add a warning, not an error
+      warnings.push(`检测到多素材草稿 (${videoMediaIds.size} 个素材)。多素材导出目前处于实验性支持阶段，如遇到问题请反馈。`);
     }
   }
 
