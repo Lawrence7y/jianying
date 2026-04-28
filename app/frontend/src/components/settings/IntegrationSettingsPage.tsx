@@ -64,6 +64,7 @@ export default function IntegrationSettingsPage() {
   const [llmTesting, setLlmTesting] = useState(false);
   const [llmTestResult, setLlmTestResult] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<string | null>(null);
+  const [jianyingVersion, setJianyingVersion] = useState<string | null>(null);
 
   useEffect(() => {
     setIntegration({
@@ -75,6 +76,25 @@ export default function IntegrationSettingsPage() {
     if (api?.getApiKeyStatus) {
       api.getApiKeyStatus().then(setApiKeyStatus);
     }
+    // Detect jianying version
+    (async () => {
+      const api = window.electronAPI;
+      if (!api?.jianyingPreflight) return;
+      if (!integration.jianyingPath) {
+        setJianyingVersion(null);
+        return;
+      }
+      try {
+        const result = await api.jianyingPreflight({
+          pythonPath: integration.pythonEnvPath || '',
+          skillRoot: integration.cliSkillPath || '',
+          jianyingPath: integration.jianyingPath,
+        });
+        setJianyingVersion(result.version || null);
+      } catch {
+        setJianyingVersion(null);
+      }
+    })();
   }, [store.integration, store.cachePath, store.defaultExportPath]);
 
   const update = (patch: Partial<typeof integration>) => {
@@ -261,6 +281,16 @@ export default function IntegrationSettingsPage() {
         <input className="input" type="text" value={integration.jianyingPath} onChange={(e) => update({ jianyingPath: e.target.value })} placeholder="剪映安装目录" style={{ flex: 1, maxWidth: 300 }} />
         <button className="btn" onClick={() => selectDirectory((dir) => update({ jianyingPath: dir }))}>选择文件夹</button>
       </SettingsRow>
+      {jianyingVersion && (
+        <SettingsRow label="检测到的剪映版本" status="active">
+          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{jianyingVersion}</span>
+          {jianyingVersion.startsWith('5.9') ? (
+            <span style={{ fontSize: 11, color: '#16a34a', marginLeft: 8 }}>✓ 兼容</span>
+          ) : (
+            <span style={{ fontSize: 11, color: '#ca8a04', marginLeft: 8 }}>⚠ 未正式验证</span>
+          )}
+        </SettingsRow>
+      )}
 
       <SettingsRow label="CLI/Skill 路径" status="stored_only">
         <input className="input" type="text" value={integration.cliSkillPath} onChange={(e) => update({ cliSkillPath: e.target.value })} placeholder="CLI/Skill 目录" style={{ flex: 1, maxWidth: 300 }} />
