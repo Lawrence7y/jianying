@@ -42,6 +42,22 @@ function PlanSummary({ plan }: { plan: any }) {
       {plan.requiresDoubleConfirm && (
         <p style={{ fontSize: 11, color: '#e03a3a', marginTop: 4 }}>此操作需二次确认</p>
       )}
+      {plan.generatedText?.titles && plan.generatedText.titles.length > 0 && (
+        <div style={{ marginTop: 6 }}>
+          <p style={{ fontSize: 11, color: '#92400e', fontWeight: 600 }}>标题建议:</p>
+          {plan.generatedText.titles.map((t: string, i: number) => (
+            <p key={i} style={{ fontSize: 11, color: '#78716c', padding: '2px 0' }}>• {t}</p>
+          ))}
+        </div>
+      )}
+      {plan.generatedText?.coverCopy && plan.generatedText.coverCopy.length > 0 && (
+        <div style={{ marginTop: 6 }}>
+          <p style={{ fontSize: 11, color: '#92400e', fontWeight: 600 }}>封面文案建议:</p>
+          {plan.generatedText.coverCopy.map((c: string, i: number) => (
+            <p key={i} style={{ fontSize: 11, color: '#78716c', padding: '2px 0' }}>• {c}</p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
