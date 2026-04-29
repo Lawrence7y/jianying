@@ -617,10 +617,14 @@ body {
 #panel-media .panel-body {
   align-items: stretch;
   gap: 10px;
+  max-height: 35vh;
+  overflow: hidden;
 }
 
 #panel-text {
   flex: 1;
+  min-height: 180px;
+  overflow: hidden;
 }
 
 /* ─── AI Chat ──────────────────────────────────────────────────── */
@@ -693,6 +697,28 @@ body {
   font-size: 20px;
 }
 
+.media-card-thumbnail {
+  width: 64px;
+  height: 36px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #1a1a2e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.media-card-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.media-card-thumbnail .media-card-type {
+  font-size: 16px;
+}
+
 .media-card-info {
   flex: 1;
   min-width: 0;
@@ -709,6 +735,33 @@ body {
 .media-card-meta {
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+.media-card-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 12px;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.media-card:hover .media-card-delete {
+  display: flex;
+}
+
+.media-card-delete:hover {
+  background: #fee2e2;
+  color: #e03a3a;
 }
 
 /* ─── Transcript ────────────────────────────────────────────────── */

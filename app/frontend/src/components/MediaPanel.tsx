@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTaskStore } from '../store/taskStore';
 import { useProjectStore } from '../store/projectStore';
 import { useUIStore } from '../store/uiStore';
 import type { MediaAsset } from '@core/project-model';
-import { getMediaInfo, type BackendMediaInfo } from '../services/backendClient';
-import { createClip } from '@core/timeline-model';
+import { getMediaInfo, getThumbnail, type BackendMediaInfo } from '../services/backendClient';
+
 
 export default function MediaPanel() {
   const projectFile = useProjectStore((s) => s.projectFile);
@@ -12,68 +12,54 @@ export default function MediaPanel() {
   const activeMediaId = useUIStore((s) => s.activeMediaId);
   const setActiveMediaId = useUIStore((s) => s.setActiveMediaId);
   const [importing, setImporting] = useState(false);
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const thumbnailCache = useRef<Map<string, string>>(new Map());
 
   const media = projectFile?.media ?? [];
 
-  const handleAddVideoToTimeline = async (asset: MediaAsset, trackId: string = 'track_video_main') => {
+  useEffect(() => {
+    let cancelled = false;
+    const videoAssets = media.filter((m) => m.type === 'video' && !m.missing);
+
+    async function loadThumbs() {
+      const newThumbs: Record<string, string> = {};
+      for (const asset of videoAssets) {
+        const cached = thumbnailCache.current.get(asset.path);
+        if (cached) {
+          newThumbs[asset.id] = cached;
+          continue;
+        }
+        try {
+          const url = await getThumbnail(asset.path, 0.1, 128, 72);
+          if (url) {
+            thumbnailCache.current.set(asset.path, url);
+            newThumbs[asset.id] = url;
+          }
+        } catch {
+          // ignore thumbnail errors
+        }
+      }
+      if (!cancelled) {
+        setThumbnails((prev) => ({ ...prev, ...newThumbs }));
+      }
+    }
+
+    loadThumbs();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [media]);
+
+  const handleRemoveMedia = async (mediaId: string) => {
     const store = useProjectStore.getState();
-    const tl = store.getTimeline();
-    if (!tl) return;
-    const targetTrack = tl.tracks.find((track) => track.id === trackId);
-    if (!targetTrack) return;
-
-    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
-    const duration = Math.max(0.1, asset.duration ?? 10);
-    const result = createClip(tl, {
-      trackId,
-      mediaId: asset.id,
-      type: 'video',
-      sourceIn: 0,
-      sourceOut: duration,
-      timelineIn,
-    });
-    store.applyPatch(result.patch);
-    await store.saveProject();
-  };
-
-  const handleAddImageToTimeline = async (asset: MediaAsset, trackId: string = 'track_video_main') => {
-    const store = useProjectStore.getState();
-    const tl = store.getTimeline();
-    if (!tl) return;
-    const targetTrack = tl.tracks.find((track) => track.id === trackId);
-    if (!targetTrack) return;
-
-    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
-    const result = createClip(tl, {
-      trackId,
-      mediaId: asset.id,
-      type: 'image',
-      sourceIn: 0,
-      sourceOut: 5,
-      timelineIn,
-    });
-    store.applyPatch(result.patch);
-    await store.saveProject();
-  };
-
-  const handleAddAudioToTimeline = async (asset: MediaAsset, trackId: 'track_audio_main' | 'track_bgm') => {
-    const store = useProjectStore.getState();
-    const tl = store.getTimeline();
-    if (!tl) return;
-    const targetTrack = tl.tracks.find((track) => track.id === trackId);
-    if (!targetTrack) return;
-
-    const timelineIn = Math.max(0, ...targetTrack.clips.map((clip) => clip.timelineOut));
-    const duration = Math.max(0.1, asset.duration ?? 10);
-    const result = createClip(tl, {
-      trackId,
-      mediaId: asset.id,
-      type: 'audio',
-      sourceIn: 0,
-      sourceOut: duration,
-      timelineIn,
-    });
-    store.applyPatch(result.patch);
+    const pf = store.projectFile;
+    if (!pf) return;
+    const asset = pf.media.find((m) => m.id === mediaId);
+    if (!asset) return;
+    const ok = window.confirm(`确定删除素材 "${asset.name}" 吗？\n同时会从时间线中移除该素材的所有片段。`);
+    if (!ok) return;
+    store.removeMedia(mediaId);
     await store.saveProject();
   };
 
@@ -171,9 +157,15 @@ export default function MediaPanel() {
               onClick={() => setActiveMediaId(m.id, 'user')}
               draggable={!m.missing}
               onDragStart={(e) => handleDragStart(e, m)}
-              style={{ cursor: m.missing ? 'default' : 'grab' }}
+              style={{ cursor: m.missing ? 'default' : 'grab', position: 'relative' }}
             >
-              <div className="media-card-type">{m.type === 'video' ? '🎬' : m.type === 'audio' ? '🎵' : '🖼'}</div>
+              <div className="media-card-thumbnail">
+                {m.type === 'video' && thumbnails[m.id] ? (
+                  <img src={thumbnails[m.id]} alt="" />
+                ) : (
+                  <span className="media-card-type">{m.type === 'video' ? '🎬' : m.type === 'audio' ? '🎵' : '🖼'}</span>
+                )}
+              </div>
               <div className="media-card-info">
                 <div className="media-card-name">{m.name}
                 {m.missing && (
@@ -184,36 +176,8 @@ export default function MediaPanel() {
                   {m.duration ? `${m.duration.toFixed(1)}s` : ''}
                   {m.width ? ` ${m.width}x${m.height}` : ''}
                 </div>
-                {!m.missing && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    {m.type === 'video' && (
-                      <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
-                        e.stopPropagation();
-                        handleAddVideoToTimeline(m);
-                      }}>加到视频轨</button>
-                    )}
-                    {m.type === 'audio' && (
-                      <>
-                        <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
-                          e.stopPropagation();
-                          handleAddAudioToTimeline(m, 'track_audio_main');
-                        }}>加到音频轨</button>
-                        <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
-                          e.stopPropagation();
-                          handleAddAudioToTimeline(m, 'track_bgm');
-                        }}>加到 BGM</button>
-                      </>
-                    )}
-                    {m.type === 'image' && (
-                      <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={(e) => {
-                        e.stopPropagation();
-                        handleAddImageToTimeline(m);
-                      }}>加到时间线</button>
-                    )}
-                  </div>
-                )}
                 {m.missing && (
-                  <button className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={async () => {
+                  <button className="btn" style={{ fontSize: 11, padding: '2px 8px', marginTop: 4 }} onClick={async () => {
                     const api = window.electronAPI;
                     if (!api) return;
                     const store = useProjectStore.getState();
@@ -244,6 +208,17 @@ export default function MediaPanel() {
                   }}>重新定位</button>
                 )}
               </div>
+              {/* 删除按钮 — hover时显示 */}
+              <button
+                className="media-card-delete"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleRemoveMedia(m.id);
+                }}
+                title="删除素材"
+              >
+                ✕
+              </button>
             </div>
           ))}
         </div>
