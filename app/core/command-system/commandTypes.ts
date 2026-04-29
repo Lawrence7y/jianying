@@ -251,8 +251,12 @@ export interface RoughCutPlanMetadata {
 }
 
 export interface GeneratedTextSuggestions {
-  titles: string[];
-  summary: string;
+  titles?: string[];
+  summary?: string;
+  coverCopy?: string[];
+  highlights?: Array<{ segmentId: string; text: string; score: number }>;
+  removedSilence?: Array<{ start: number; end: number }>;
+  removedFillers?: Array<{ segmentId: string; text: string }>;
 }
 
 export interface AiCommandPlan {
