@@ -41,6 +41,11 @@ export interface ElectronAPI {
   getMediaInfo: (filePath: string) => Promise<any>;
   jianyingPreflight: (input: { pythonPath: string; skillRoot: string; jianyingPath: string }) => Promise<any>;
   importJianyingDraft: () => Promise<any>;
+  planWithLLMStream: (input: { userPrompt: string; plannerContext: any; systemPrompt?: string; messages?: Array<{ role: string; content: string }> }) => Promise<any>;
+  onLlmChunk: (callback: (data: { delta: string }) => void) => void;
+  onLlmDone: (callback: (data: { fullContent: string }) => void) => void;
+  removeLlmListeners: () => void;
+  cancelLlmPlan: () => void;
 }
 
 const api: ElectronAPI = {
@@ -81,6 +86,20 @@ const api: ElectronAPI = {
   getMediaInfo: (filePath: string) => ipcRenderer.invoke('media:getInfo', filePath),
   jianyingPreflight: (input) => ipcRenderer.invoke('jianying:preflight', input),
   importJianyingDraft: () => ipcRenderer.invoke('jianying:importDraft'),
+  planWithLLMStream: (input) => ipcRenderer.invoke('llm:plan:stream', input),
+  onLlmChunk: (callback: (data: { delta: string }) => void) => {
+    ipcRenderer.on('llm:chunk', (_event, data) => callback(data));
+  },
+  onLlmDone: (callback: (data: { fullContent: string }) => void) => {
+    ipcRenderer.on('llm:done', (_event, data) => callback(data));
+  },
+  removeLlmListeners: () => {
+    ipcRenderer.removeAllListeners('llm:chunk');
+    ipcRenderer.removeAllListeners('llm:done');
+  },
+  cancelLlmPlan: () => {
+    ipcRenderer.send('llm:cancel');
+  },
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);
