@@ -14,8 +14,12 @@ export interface LlmStreamInput extends CommandPlannerInput {
 // Phase 4 safety boundary: rough-cut LLM output is still limited to these executable
 // plan commands. High-risk smart-edit command types stay unavailable to the LLM.
 const VALID_COMMAND_TYPES = [
-  'create_clip_from_transcript', 'delete_clip', 'trim_clip',
-  'export_final_video', 'export_jianying_draft', 'create_clips_from_ranges',
+  'create_clip_from_transcript', 'create_clips_from_ranges',
+  'trim_clip', 'split_clip', 'move_clip', 'delete_clip', 'reorder_clips',
+  'remove_silence', 'remove_filler_words', 'extract_highlights', 'compress_to_duration',
+  'generate_subtitles', 'generate_title', 'generate_cover_copy',
+  'export_final_video', 'export_jianying_draft', 'export_audio_only', 'create_export_job',
+  'ask_clarification',
 ];
 
 const HIGH_RISK_COMMANDS: string[] = Object.keys(COMMAND_RISK_MAP).filter(
