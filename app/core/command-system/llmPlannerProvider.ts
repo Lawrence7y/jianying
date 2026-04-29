@@ -6,6 +6,11 @@ import { addTrace } from './commandTrace';
 import type { LlmParseResult } from './llmPlanParser';
 import { COMMAND_RISK_MAP } from './commandTypes';
 
+export interface LlmStreamInput extends CommandPlannerInput {
+  messages?: Array<{ role: string; content: string }>;
+  onChunk?: (delta: string) => void;
+}
+
 // Phase 4 safety boundary: rough-cut LLM output is still limited to these executable
 // plan commands. High-risk smart-edit command types stay unavailable to the LLM.
 const VALID_COMMAND_TYPES = [
@@ -98,6 +103,74 @@ export const llmPlannerProvider: CommandPlannerProvider = {
         addTrace('llm', 'planner', `Repair parse failed: ${repaired.error}, raw: ${(repairResult.content || '').slice(0, 200)}`);
         throw new Error(`修复后仍无法解析: ${repaired.error || '未知错误'}`);
       }
+      finalData = repaired.data;
+    } else {
+      finalData = parseResult.data!;
+    }
+
+    return wrapIntoPlan(finalData, input.userPrompt);
+  },
+  async planStream(input: LlmStreamInput): Promise<AiCommandPlan> {
+    const startTime = Date.now();
+    addTrace('llm', 'planner', 'LLM stream planner start');
+
+    const { systemPrompt, userPrompt } = buildLlmPrompt(input.userPrompt, input.context);
+
+    const api = (window as any).electronAPI;
+    if (input.onChunk) {
+      api.onLlmChunk((data: { delta: string }) => {
+        input.onChunk!(data.delta);
+      });
+    }
+
+    let result: { success: boolean; content?: string; statusCode?: number; error?: string };
+    try {
+      result = await api.planWithLLMStream({
+        userPrompt,
+        systemPrompt,
+        plannerContext: input.context,
+        messages: input.messages,
+      });
+    } catch (e: any) {
+      addTrace('llm', 'planner', `Stream IPC failed: ${e.message}`);
+      throw e;
+    } finally {
+      api.removeLlmListeners();
+    }
+
+    const elapsed = Date.now() - startTime;
+    addTrace('llm', 'planner', `LLM stream done in ${elapsed}ms`);
+
+    if (!result.success) {
+      if (result.error === 'cancelled') {
+        throw new Error('用户取消');
+      }
+      if (result.statusCode === 401 || result.statusCode === 403) {
+        throw new Error(`API Key 无效 (${result.statusCode})`);
+      }
+      throw new Error(`LLM 错误: ${result.error?.slice(0, 100)}`);
+    }
+
+    const parseResult = parseLlmResponse(result.content || '', VALID_COMMAND_TYPES);
+
+    let finalData: any;
+    if (!parseResult.ok) {
+      addTrace('llm', 'planner', `Parse failed: ${parseResult.error}, repairing`);
+      const repair = buildRepairPrompt(result.content || '', parseResult.error || '');
+      let repairResult: { success: boolean; content?: string; statusCode?: number; error?: string };
+      try {
+        repairResult = await api.planWithLLM({
+          userPrompt: repair.userPrompt,
+          systemPrompt: repair.systemPrompt,
+          plannerContext: { projectOpened: false, projectName: '', hasMedia: false, timeline: null, transcripts: [], selectedTranscriptIds: [], selectedClipIds: [], hasSkillExport: false },
+        });
+      } catch (e: any) {
+        throw new Error(`LLM 输出解析失败，修复请求也失败: ${e.message}`);
+      }
+      if (!repairResult.success) throw new Error(`修复失败: ${repairResult.error || '未知错误'}`);
+      if (!repairResult.content) throw new Error('修复失败: LLM 返回空内容');
+      const repaired = parseLlmResponse(repairResult.content, VALID_COMMAND_TYPES);
+      if (!repaired.ok || !repaired.data) throw new Error(`修复后仍无法解析: ${repaired.error || '未知错误'}`);
       finalData = repaired.data;
     } else {
       finalData = parseResult.data!;

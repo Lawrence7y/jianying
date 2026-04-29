@@ -44,4 +44,5 @@ export { buildLlmPrompt, buildRepairPrompt } from './llmPromptBuilder';
 export { parseLlmResponse } from './llmPlanParser';
 export type { LlmParseResult } from './llmPlanParser';
 export { llmPlannerProvider } from './llmPlannerProvider';
+export type { LlmStreamInput } from './llmPlannerProvider';
 export type { LlmPlanResponse } from './commandTypes';

@@ -7,6 +7,7 @@ export interface CommandPlannerProvider {
   id: string;
   name: string;
   plan(input: CommandPlannerInput): Promise<AiCommandPlan>;
+  planStream?(input: any): Promise<AiCommandPlan>;
 }
 
 export interface CommandPlannerInput {
@@ -140,8 +141,47 @@ function createRoughCutPlan(
   };
 }
 
+function isShortVideoStylePrompt(lower: string): boolean {
+  const mentionsEditing = lower.includes('\u526A\u8F91') || lower.includes('\u505A\u6210') || lower.includes('\u751F\u6210');
+  const mentionsStyle = lower.includes('\u6296\u97F3') || lower.includes('\u77ED\u89C6\u9891') || lower.includes('\u821E\u8E48\u89C6\u9891') || lower.includes('\u5361\u70B9');
+  return mentionsEditing && mentionsStyle;
+}
+
+function createShortVideoAssemblyPlan(prompt: string, ctx: PlannerContext): AiCommandPlan {
+  const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
+  if (!ctx.hasMedia || mediaItems.length === 0) {
+    return clarification('请先导入可用的视频素材，再生成短视频草案。');
+  }
+
+  const ranges = mediaItems.map((item) => ({
+    mediaId: item.id,
+    sourceIn: 0,
+    sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
+  }));
+
+  const plan = readyPlan(prompt, `先按短视频节奏拼接 ${ranges.length} 个素材片段，生成抖音风格舞蹈视频草案`, [{
+    id: nextCommandId(),
+    type: 'create_clips_from_ranges',
+    payload: {
+      mediaId: '',
+      ranges,
+      targetTrackId: 'track_video_main',
+      appendToTimeline: true,
+    },
+    reason: '先顺序拼接每个素材的开头片段，生成可继续细调的短视频草案',
+    requiresConfirmation: true,
+    createdAt: new Date().toISOString(),
+  }], ['当前只会生成基础串接草案，不会自动卡点、配 BGM 或添加转场；如需更强风格化效果，请再补充节奏、时长或音乐要求。']);
+  addTrace(plan.id, 'planner', `short-video style assembly, ${ranges.length} media ranges`);
+  return plan;
+}
+
 export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandPlan {
   const lower = prompt.toLowerCase().trim();
+
+  if (isShortVideoStylePrompt(lower)) {
+    return createShortVideoAssemblyPlan(prompt, ctx);
+  }
 
   const allPlannerSegments = flattenSegments(ctx);
   const asksRoughCut = lower.includes('粗剪') || lower.includes('生成时间线') || lower.includes('做成时间线') || lower.includes('自动剪辑') || lower.includes('帮我剪辑') || lower.includes('做一个视频');
@@ -391,13 +431,8 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   if (lower.includes('批量转写')) {
     if (!ctx.hasMedia) return clarification(`请先导入视频素材。`);
     if (ctx.mediaCount !== undefined && ctx.mediaCount <= 1) return clarification(`只有 1 个视频素材，无需批量转写，可直接对单个素材转写。`);
-    const plan = readyPlan(prompt, '批量转写所有视频素材', [{
-      id: nextCommandId(), type: 'create_clip_from_transcript',
-      payload: { mediaId: '', transcriptSegmentIds: [], targetTrackId: '', appendToTimeline: false },
-      reason: '发起批量转写任务',
-      requiresConfirmation: true, createdAt: new Date().toISOString(),
-    }], []);
-    addTrace(plan.id, 'planner', `v0.7 规则匹配: batchTranscribe`);
+    const plan = clarification('当前版本暂不支持通过 AI 指令直接发起批量转写，请在文本区点击“批量转写”按钮执行。');
+    addTrace(plan.id, 'planner', 'v0.7 规则匹配: batchTranscribe redirected to manual dialog');
     return plan;
   }
 

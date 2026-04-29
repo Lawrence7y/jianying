@@ -134,7 +134,7 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
         const recentMessages = updatedMessages.slice(-10).map(m => ({
           role: m.role, content: m.content,
         }));
-        const plan = await llmPlannerProvider.planStream({
+        const plan = await (llmPlannerProvider as any).planStream({
           userPrompt, context: ctx, messages: recentMessages,
           onChunk: (delta: string) => {
             set((s) => ({ streamingContent: s.streamingContent + delta }));
