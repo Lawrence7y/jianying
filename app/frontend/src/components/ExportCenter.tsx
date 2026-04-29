@@ -74,7 +74,21 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
   const handleExport = async () => {
     if (!projectFile) return;
     const ext = format;
-    const outputPath = `${outputDir}/output.${ext}`;
+    let outputPath = `${outputDir}/output.${ext}`;
+
+    // Overwrite policy
+    const overwritePolicy = settingsStore.exportSettings.overwritePolicy;
+    if (overwritePolicy === 'reject' || overwritePolicy === 'rename') {
+      const api = window.electronAPI;
+      if (api) {
+        const exists = await api.exists(outputPath);
+        if (exists) {
+          const base = outputPath.substring(0, outputPath.lastIndexOf('.'));
+          outputPath = `${base}_${Date.now()}.${ext}`;
+        }
+      }
+    }
+
     setExporting(true);
     setProgress(0);
     setStatusText('exporting');
@@ -88,8 +102,15 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
       if (resultPath) {
         const api = window.electronAPI;
         if (api) {
-          const dir = resultPath.replace(/\\/g, '/').substring(0, resultPath.replace(/\\/g, '/').lastIndexOf('/'));
-          api.openPath(dir);
+          // Open folder after export (respect setting)
+          if (settingsStore.exportSettings.openFolderAfterExport) {
+            const dir = resultPath.replace(/\\/g, '/').substring(0, resultPath.replace(/\\/g, '/').lastIndexOf('/'));
+            api.openPath(dir);
+          }
+          // Attach Jianying draft after video export
+          if (settingsStore.exportSettings.attachJianyingDraft) {
+            await handleJianyingSkillExport();
+          }
         }
       }
     } catch (e: any) {
@@ -348,6 +369,11 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     if (!projectFile) return;
     const formats: Array<'mp4' | 'mp3' | 'wav'> = ['mp4', 'mp3'];
     const results: string[] = [];
+    let failed = 0;
+    setExporting(true);
+    setProgress(0);
+    setStatusText('batch-export');
+    setExportStatus('running');
     for (const f of formats) {
       try {
         const out = `${outputDir}/batch_${f}_${Date.now()}.${f}`;
@@ -355,9 +381,17 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
         if (p) results.push(p);
       } catch (e: any) {
         results.push(`${f} 失败: ${e.message}`);
+        failed += 1;
       }
     }
+    setExporting(false);
+    if (failed > 0) {
+      setExportStatus('failed');
+      setStatusText(`批量导出未全部完成：${failed} 个格式失败`);
+      return;
+    }
     setExportStatus('success');
+    setProgress(100);
     setStatusText(`批量导出完成: ${results.length} 个文件`);
   };
 
@@ -523,10 +557,22 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
       {exportStatus === 'failed' && (
         <div style={{ marginTop: 10, padding: 10, borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca', fontSize: 12, color: '#991b1b' }}>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>导出失败</div>
+          <div style={{ marginBottom: 4 }}>导出没有完成，请先复制错误信息或导出诊断包，再检查集成设置。</div>
           <div>{statusText}</div>
           {fixSuggestion && (
             <div style={{ marginTop: 6, color: '#b45309' }}>建议: {fixSuggestion}</div>
           )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+            <button className="btn" style={{ fontSize: 11 }} onClick={handleCopyExportError}>
+              复制错误信息
+            </button>
+            <button className="btn" style={{ fontSize: 11 }} onClick={handleExportDiagnosticFromFailure}>
+              导出诊断包
+            </button>
+            <button className="btn" style={{ fontSize: 11 }} onClick={handleOpenIntegrationSettings}>
+              前往集成设置
+            </button>
+          </div>
           {diagnosticPackagePath && (
             <button
               className="btn"
@@ -548,11 +594,9 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     <>
       <button className="btn" onClick={handleReset}>恢复默认</button>
       <button className="btn" onClick={handleCancel}>取消</button>
-      {exportTarget !== 'batch' && (
-        <button className="btn btn-primary" onClick={handleStartExport} disabled={exporting}>
-          {exporting ? '导出中...' : '开始导出'}
-        </button>
-      )}
+      <button className="btn btn-primary" onClick={handleStartExport} disabled={exporting}>
+        {exporting ? '导出中...' : '开始导出'}
+      </button>
     </>
   );
 

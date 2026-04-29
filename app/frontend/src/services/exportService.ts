@@ -110,7 +110,9 @@ export async function exportVideo(options?: ExportOptions): Promise<string | nul
   taskStore.markRunning(task.id);
 
   const format = options?.format ?? 'mp4';
-  const outputPath = options?.outputPath ?? `${pf.settingsSnapshot.export.outputPath}/output.${format}`;
+  const settingsState = useSettingsStore.getState();
+  const defaultDir = settingsState.defaultExportPath || pf.settingsSnapshot.export.outputPath;
+  const outputPath = options?.outputPath ?? `${defaultDir}/output.${format}`;
 
   // Read export settings from settingsStore
   const exportSettings = useSettingsStore.getState().exportSettings;

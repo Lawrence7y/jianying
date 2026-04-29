@@ -131,7 +131,9 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
     try {
       const ctx = buildContext();
       if (useLLM) {
-        const recentMessages = updatedMessages.slice(-10).map(m => ({
+        const aiSettings = useSettingsStore.getState().ai;
+        const contextWindowSize = aiSettings.contextMemory ? 10 : 0;
+        const recentMessages = updatedMessages.slice(-contextWindowSize).map(m => ({
           role: m.role, content: m.content,
         }));
         const plan = await (llmPlannerProvider as any).planStream({
