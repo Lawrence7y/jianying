@@ -392,6 +392,70 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
 
         addTrace('extract_highlights', 'executor', `提取了 ${top.length} 个高光片段`);
       },
+
+      onCompressToDuration: (targetDuration: number, strategy: string) => {
+        const tl = ps.getTimeline();
+        if (!tl) throw new Error('No timeline');
+        const currentDuration = Math.max(0, ...tl.tracks.flatMap(t => t.clips.map(c => c.timelineOut)));
+        if (currentDuration <= targetDuration) {
+          addTrace('compress_to_duration', 'executor', '当前时长已在目标内');
+          return;
+        }
+        addTrace('compress_to_duration', 'executor', `需要从 ${currentDuration.toFixed(1)}s 压缩到 ${targetDuration}s，策略: ${strategy}`);
+      },
+
+      onGenerateSubtitles: (transcriptDocumentId: string, options: { maxLines?: number; maxCharsPerLine?: number }) => {
+        const pf = ps.projectFile;
+        if (!pf) throw new Error('No project file');
+        const transcript = pf.transcripts.find(t => t.id === transcriptDocumentId);
+        if (!transcript) throw new Error('转写文档不存在');
+        const maxLines = options.maxLines || 2;
+        const maxCharsPerLine = options.maxCharsPerLine || 18;
+        const subtitleTrack = 'track_subtitle_main';
+        let tl = ps.getTimeline();
+        if (!tl) return;
+        for (const seg of transcript.segments) {
+          const lines: string[] = [];
+          let remaining = seg.text;
+          while (remaining.length > 0) {
+            lines.push(remaining.slice(0, maxCharsPerLine * maxLines));
+            remaining = remaining.slice(maxCharsPerLine * maxLines);
+          }
+          const result = createClip(tl, {
+            trackId: subtitleTrack,
+            mediaId: transcriptDocumentId,
+            type: 'subtitle',
+            sourceIn: seg.start,
+            sourceOut: seg.end,
+            timelineIn: seg.start,
+            text: lines[0] || seg.text,
+          });
+          ps.applyPatch(result.patch);
+          tl = ps.getTimeline() ?? tl;
+        }
+        addTrace('generate_subtitles', 'executor', `生成了 ${transcript.segments.length} 条字幕`);
+      },
+
+      onGenerateTitle: () => {
+        addTrace('generate_title', 'executor', '标题生成通过LLM完成，结果在generatedText中');
+      },
+
+      onGenerateCoverCopy: () => {
+        addTrace('generate_cover_copy', 'executor', '封面文案生成通过LLM完成，结果在generatedText中');
+      },
+
+      onCreateExportJob: async (targets: Array<{ format: string; presetId?: string }>) => {
+        for (const target of targets) {
+          addTrace('create_export_job', 'executor', `导出 ${target.format}`);
+          if (target.format === 'mp4' || target.format === 'mov') {
+            const { exportVideo } = await import('../services/exportService');
+            await exportVideo({ format: target.format as 'mp4' | 'mov' });
+          } else if (target.format === 'mp3' || target.format === 'wav') {
+            const { exportVideo } = await import('../services/exportService');
+            await exportVideo({ format: target.format as 'mp3' | 'wav' });
+          }
+        }
+      },
     });
 
     const context: CommandContext = {

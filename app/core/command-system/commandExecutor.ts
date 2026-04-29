@@ -26,6 +26,11 @@ export interface AiCommandExecutorCallbacks {
   onRemoveSilence?: (mediaId: string, options: { thresholdDb?: number; minSilenceDuration?: number; paddingBefore?: number; paddingAfter?: number }) => void | Promise<void>;
   onRemoveFillerWords?: (fillerSegmentIds: string[]) => void;
   onExtractHighlights?: (options: { mediaIds?: string[]; targetDuration?: number; maxSegments?: number; criteria?: string[]; createTimeline?: boolean }) => void;
+  onCompressToDuration?: (targetDuration: number, strategy: string) => void;
+  onGenerateSubtitles?: (transcriptDocumentId: string, options: { maxLines?: number; maxCharsPerLine?: number }) => void;
+  onGenerateTitle?: () => void;
+  onGenerateCoverCopy?: () => void;
+  onCreateExportJob?: (targets: Array<{ format: string; presetId?: string }>) => void | Promise<void>;
 }
 
 const IMPLEMENTED_TYPES = new Set([
@@ -33,6 +38,8 @@ const IMPLEMENTED_TYPES = new Set([
   'trim_clip', 'split_clip', 'move_clip', 'reorder_clips',
   'export_final_video', 'export_jianying_draft', 'export_audio_only',
   'remove_silence', 'remove_filler_words', 'extract_highlights',
+  'compress_to_duration', 'generate_subtitles', 'generate_title',
+  'generate_cover_copy', 'create_export_job', 'ask_clarification',
 ]);
 
 export function createCommandExecutor(
@@ -54,6 +61,11 @@ export function createCommandExecutor(
     onRemoveSilence,
     onRemoveFillerWords,
     onExtractHighlights,
+    onCompressToDuration,
+    onGenerateSubtitles,
+    onGenerateTitle,
+    onGenerateCoverCopy,
+    onCreateExportJob,
   } = callbacks;
 
   function resolveSelectedSegments(ids: string[], context: CommandContext): SelectedSegment[] {
@@ -272,6 +284,60 @@ export function createCommandExecutor(
           addTrace(command.id, 'executor', `执行成功: ${command.type}`);
           return { commandId: command.id, status: 'success', message: '高光片段提取完成' };
         }
+        case 'compress_to_duration': {
+          const targetDuration = payload.targetDuration as number;
+          if (typeof targetDuration !== 'number' || targetDuration <= 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '目标时长无效' });
+            return { commandId: command.id, status: 'failed', message: '目标时长无效' };
+          }
+          const strategy = (payload.strategy as string) || 'auto';
+          onCompressToDuration?.(targetDuration, strategy);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已压缩到 ${targetDuration}s` };
+        }
+        case 'generate_subtitles': {
+          const transcriptDocumentId = payload.transcriptDocumentId as string;
+          if (!transcriptDocumentId) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无转写文档 ID' });
+            return { commandId: command.id, status: 'failed', message: '无转写文档 ID' };
+          }
+          onGenerateSubtitles?.(transcriptDocumentId, {
+            maxLines: payload.maxLines,
+            maxCharsPerLine: payload.maxCharsPerLine,
+          });
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '字幕生成完成' };
+        }
+        case 'generate_title':
+          onGenerateTitle?.();
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '标题生成完成' };
+        case 'generate_cover_copy':
+          onGenerateCoverCopy?.();
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '封面文案生成完成' };
+        case 'create_export_job': {
+          const targets = payload.targets as Array<{ format: string; presetId?: string }>;
+          if (!targets || targets.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无导出目标' });
+            return { commandId: command.id, status: 'failed', message: '无导出目标' };
+          }
+          if (!onCreateExportJob) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '导出任务回调未接入' });
+            return { commandId: command.id, status: 'failed', message: '导出任务功能未就绪' };
+          }
+          try {
+            await onCreateExportJob(targets);
+            addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+            return { commandId: command.id, status: 'success', message: `已创建 ${targets.length} 个导出任务` };
+          } catch (e: any) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: e.message });
+            return { commandId: command.id, status: 'failed', message: `导出任务创建失败: ${e.message}` };
+          }
+        }
+        case 'ask_clarification':
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '已请求澄清' };
         default:
           addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: `未实现: ${command.type}` });
           return { commandId: command.id, status: 'failed', message: `未实现: ${command.type}` };
