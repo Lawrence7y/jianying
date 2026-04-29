@@ -57,3 +57,9 @@
 - Added callback implementations in `aiCommandStore.ts` with proper error handling and trace logging.
 - TypeScript compile check passes for modified files (only pre-existing error in AiPlanPreview.tsx unrelated to changes).
 - Committed as `4e662d7`: "feat: implement remaining 6 AI command callbacks (Task 7)".
+
+## Session: 2026-04-29 Integration Test — Background Export
+- **Test 1 (TypeScript):** ✅ `npx tsc --noEmit` — 0 errors
+- **Test 2 (Code Existence):** ✅ all 3 files verified — toast.ts, exportService.ts, TaskIndicator.tsx
+- **Test 3 (Functionality):** ✅ all 6 checklist items pass — showToast callable, export toasts (success/error), TaskIndicator export progress, async non-blocking export
+- Committed as `9b8137b`: "feat(export): complete background export with toast notifications"

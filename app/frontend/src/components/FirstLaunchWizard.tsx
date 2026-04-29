@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import ApiKeyDialog from './settings/ApiKeyDialog';
 import { normalizeRuntimeLlm, syncLlmSettings } from '../utils/llmSettings';
+import TemplateSelector from './TemplateSelector';
+import type { ProjectTemplate } from '@core/templates';
 
 type WizardStep = 'welcome' | 'cache' | 'ffmpeg' | 'backend' | 'jianying' | 'llm' | 'complete';
 
@@ -61,6 +63,7 @@ export default function FirstLaunchWizard() {
   const [apiKeySaving, setApiKeySaving] = useState(false);
   const [testingLlm, setTestingLlm] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [showTemplateSelector, setShowTemplateSelector] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -205,6 +208,17 @@ export default function FirstLaunchWizard() {
       setTestResult('❌ 连接异常');
     }
     setTestingLlm(false);
+  };
+
+  const applyTemplate = (template: ProjectTemplate) => {
+    const config = template.config;
+
+    // 应用项目设置
+    // 这里需要根据实际的项目创建逻辑调整
+    // 例如：setWidth(config.project.width), setHeight(config.project.height)等
+
+    // 关闭模板选择器
+    setShowTemplateSelector(false);
   };
 
   if (!visible) return null;
@@ -439,6 +453,20 @@ export default function FirstLaunchWizard() {
               </div>
             )}
             <div className="modal-footer" style={{ padding: '16px 0 0 0', borderTop: 'none', justifyContent: 'center' }}>
+              <button
+                onClick={() => setShowTemplateSelector(true)}
+                style={{
+                  padding: '8px 16px',
+                  backgroundColor: '#3b82f6',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  marginRight: '8px',
+                }}
+              >
+                选择模板
+              </button>
               <button className="btn btn-primary btn-large" onClick={handleFinish}>完成</button>
             </div>
           </>
@@ -465,6 +493,15 @@ export default function FirstLaunchWizard() {
         onCancel={() => setApiKeyDialogOpen(false)}
         onSave={handleSaveApiKey}
       />
+      {showTemplateSelector && (
+        <TemplateSelector
+          onSelect={(template) => {
+            applyTemplate(template);
+            setShowTemplateSelector(false);
+          }}
+          onCancel={() => setShowTemplateSelector(false)}
+        />
+      )}
     </div>
   );
 }
