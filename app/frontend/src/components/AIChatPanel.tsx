@@ -78,6 +78,7 @@ export default function AIChatPanel() {
   const streamingContent = useAiCommandStore((s) => s.streamingContent);
   const isStreaming = useAiCommandStore((s) => s.isStreaming);
   const abortPlan = useAiCommandStore((s) => s.abortPlan);
+  const recentCommands = useAiCommandStore((s) => s.recentCommands);
   const toggleExport = useUIStore((s) => s.toggleExport);
 
   const [llmModelLabel, setLlmModelLabel] = useState('gpt-4o');
@@ -150,6 +151,26 @@ export default function AIChatPanel() {
                     onClick={() => handleQuickCommand(c.cmd)}>{c.label}</button>
                 ))}
               </div>
+              {recentCommands.length > 0 && (
+                <>
+                  <p style={{ fontWeight: 600, marginBottom: 6, marginTop: 14, fontSize: 11, color: '#9ca3af' }}>
+                    最近使用
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 14 }}>
+                    {recentCommands.map((cmd, i) => (
+                      <button
+                        key={i}
+                        className="btn"
+                        style={{ fontSize: 11, padding: '3px 10px', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        onClick={() => handleQuickCommand(cmd)}
+                        title={cmd}
+                      >
+                        {cmd.length > 20 ? cmd.slice(0, 20) + '...' : cmd}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
               <p style={{ fontWeight: 600, marginBottom: 4, fontSize: 11, color: '#9ca3af' }}>能力</p>
               <p style={{ marginBottom: 8 }}>{CAPABILITIES.join(' · ')}</p>
               <p style={{ fontWeight: 600, marginBottom: 4, fontSize: 11, color: '#9ca3af' }}>暂不支持</p>
@@ -244,6 +265,18 @@ export default function AIChatPanel() {
             style={{ marginBottom: 6, width: '100%', fontSize: 11, color: '#e03a3a' }}>
             ⏹ 取消请求
           </button>
+        )}
+
+        {mode === 'idle' && messages.length > 0 && recentCommands.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6, padding: '0 4px' }}>
+            <span style={{ fontSize: 11, color: '#9ca3af', marginRight: 4 }}>最近:</span>
+            {recentCommands.slice(0, 5).map((cmd, i) => (
+              <button key={i} className="btn" style={{ fontSize: 10, padding: '2px 8px' }}
+                onClick={() => handleQuickCommand(cmd)} title={cmd}>
+                {cmd.length > 15 ? cmd.slice(0, 15) + '...' : cmd}
+              </button>
+            ))}
+          </div>
         )}
 
         <div className="ai-chat-input" style={{ display: 'flex', gap: 6 }}>

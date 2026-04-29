@@ -44,6 +44,11 @@ interface AiCommandStoreState {
   streamingContent: string;
   isStreaming: boolean;
 
+  // 最近命令
+  recentCommands: string[];
+  addRecentCommand: (cmd: string) => void;
+  clearRecentCommands: () => void;
+
   // 对话方法
   addMessage: (msg: ChatMessage) => void;
   clearMessages: () => void;
@@ -95,10 +100,24 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   messages: [],
   streamingContent: '',
   isStreaming: false,
+  recentCommands: JSON.parse(localStorage.getItem('aiedit_recent_commands') || '[]'),
   togglePlanner: () => set((s) => ({
     useLLM: !s.useLLM,
     plannerProvider: s.useLLM ? ruleBasedPlanner : llmPlannerProvider,
   })),
+
+  addRecentCommand: (cmd) => {
+    if (!cmd.trim()) return;
+    set((s) => {
+      const updated = [cmd, ...s.recentCommands.filter((c) => c !== cmd)].slice(0, 10);
+      localStorage.setItem('aiedit_recent_commands', JSON.stringify(updated));
+      return { recentCommands: updated };
+    });
+  },
+  clearRecentCommands: () => {
+    localStorage.removeItem('aiedit_recent_commands');
+    set({ recentCommands: [] });
+  },
 
   setPrompt: (p) => set({ userPrompt: p }),
 
@@ -120,6 +139,7 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
       role: 'user', content: userPrompt, timestamp: new Date().toISOString(),
     };
     const updatedMessages = [...messages, userMsg];
+    get().addRecentCommand(userPrompt);
     set({
       messages: updatedMessages,
       mode: 'planning',
