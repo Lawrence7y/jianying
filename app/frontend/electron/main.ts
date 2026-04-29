@@ -133,6 +133,23 @@ function createWindow(): void {
   });
 }
 
+function readStartupPythonPath(): string | undefined {
+  const settingsPath = path.join(app.getPath('userData'), 'config', 'settings.json');
+  if (!fs.existsSync(settingsPath)) return undefined;
+  try {
+    const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
+    const candidates = [
+      raw?.pythonPath,
+      raw?.integration?.pythonEnvPath,
+    ];
+    const pythonPath = candidates.find((value) => typeof value === 'string' && value.trim().length > 0);
+    return typeof pythonPath === 'string' ? pythonPath.trim() : undefined;
+  } catch (error: any) {
+    logMain(`Failed to read startup Python path: ${error?.message || 'unknown error'}`);
+    return undefined;
+  }
+}
+
 app.whenReady().then(() => {
   createWindow();
   // Init user data directories
@@ -144,12 +161,10 @@ app.whenReady().then(() => {
   logMain(`App started. userData: ${userData}`);
 
   // Async backend start (don't block window)
-  if (app.isPackaged) {
-    setTimeout(() => {
-      const result = startBackend();
-      mainWindow?.webContents.send('backend:status', result);
-    }, 1000);
-  }
+  setTimeout(() => {
+    const result = startBackend(readStartupPythonPath());
+    mainWindow?.webContents.send('backend:status', result);
+  }, 1000);
 });
 
 app.on('window-all-closed', () => {
@@ -841,35 +856,58 @@ ipcMain.handle('llm:plan', async (_event, input: { userPrompt: string; plannerCo
   const llm = settings.llm || {};
   if (!llm.apiKey) return { success: false, statusCode: 401, error: 'API key not configured' };
   const baseUrl = normalizeBaseUrl(llm.baseUrl || 'https://api.openai.com/v1');
+  const provider = llm.provider || 'openai';
 
   const systemPrompt = input.systemPrompt || DEFAULT_LLM_SYSTEM_PROMPT;
 
   const makeRequest = async (useJsonMode: boolean): Promise<{ success: boolean; content?: string; statusCode?: number; error?: string }> => {
+    const isMiniMax = provider === 'minimax';
+    // MiniMax supports OpenAI-compatible /chat/completions endpoint
+    const endpoint = '/chat/completions';
     const body: any = {
-      model: llm.model || 'gpt-4o-mini', temperature: llm.temperature ?? 0.3, max_tokens: llm.maxTokens || 2000,
+      model: llm.model || (isMiniMax ? 'abab6.5-chat' : 'gpt-4o-mini'),
+      temperature: Math.min(Math.max(llm.temperature ?? 0.3, 0), isMiniMax ? 1 : 2),
+      max_tokens: llm.maxTokens || (isMiniMax ? 1024 : 2000),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: input.userPrompt },
       ],
     };
-    if (useJsonMode && llm.supportsJsonMode !== false) body.response_format = { type: 'json_object' };
+    if (useJsonMode && llm.supportsJsonMode !== false && !isMiniMax) body.response_format = { type: 'json_object' };
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), llm.timeout || 30000);
     try {
-      logMain(`[llm:plan] Request to ${baseUrl}/chat/completions, model=${body.model}, jsonMode=${useJsonMode}`);
-      const response = await fetch(`${baseUrl}/chat/completions`, {
+      logMain(`[llm:plan] Request to ${baseUrl}${endpoint}, model=${body.model}, jsonMode=${useJsonMode}`);
+      logMain(`[llm:plan] Request body: ${JSON.stringify(body).slice(0, 500)}`);
+      const response = await fetch(`${baseUrl}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${llm.apiKey}` },
         body: JSON.stringify(body), signal: controller.signal,
       });
       clearTimeout(timeout);
       const text = await response.text();
+      logMain(`[llm:plan] Response status=${response.status}, body=${text.slice(0, 300)}`);
       if (!response.ok) {
-        logMain(`[llm:plan] HTTP ${response.status}: ${text.slice(0, 200)}`);
-        return { success: false, statusCode: response.status, error: text.slice(0, 500) };
+        let errorMsg = text.slice(0, 500);
+        try {
+          const errData = JSON.parse(text);
+          // MiniMax error format: { error: { type: 'server_error', message: '...' } }
+          // or { base_resp: { status_code: 1000, status_msg: '...' } }
+          if (errData.error?.message) errorMsg = errData.error.message;
+          else if (errData.base_resp?.status_msg) errorMsg = errData.base_resp.status_msg;
+          else if (errData.error?.type) errorMsg = `${errData.error.type}: ${errorMsg}`;
+        } catch {}
+        logMain(`[llm:plan] HTTP ${response.status}: ${errorMsg}`);
+        return { success: false, statusCode: response.status, error: errorMsg };
       }
       const data = JSON.parse(text);
+      // Handle MiniMax base_resp error (when HTTP 200 but business error)
+      if (data.base_resp && data.base_resp.status_code !== 0) {
+        const msg = data.base_resp.status_msg || `MiniMax error ${data.base_resp.status_code}`;
+        logMain(`[llm:plan] MiniMax business error: ${msg}`);
+        return { success: false, statusCode: 200, error: msg };
+      }
       const content = data.choices?.[0]?.message?.content || '';
       logMain(`[llm:plan] Response received, content length=${content.length}`);
       return { success: true, content };
@@ -885,12 +923,141 @@ ipcMain.handle('llm:plan', async (_event, input: { userPrompt: string; plannerCo
   let result = await makeRequest(true);
 
   // If 400 error and json_mode might be the cause, retry without it
-  if (!result.success && result.statusCode === 400 && llm.supportsJsonMode !== false) {
+  if (!result.success && result.statusCode === 400 && llm.supportsJsonMode !== false && provider !== 'minimax') {
     logMain('[llm:plan] Retrying without json_mode due to 400 error');
     result = await makeRequest(false);
   }
 
   return result;
+});
+
+// ─── Streaming LLM Planner ─────────────────────────────────────────
+
+let currentStreamController: AbortController | null = null;
+
+ipcMain.handle('llm:plan:stream', async (event, input: {
+  userPrompt: string;
+  plannerContext: any;
+  systemPrompt?: string;
+  messages?: Array<{ role: string; content: string }>;
+}) => {
+  const settingsPath = path.join(app.getPath('userData'), 'config', 'settings.json');
+  let settings: any = {};
+  try { settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')); } catch {}
+
+  const llm = settings.llm || {};
+  if (!llm.apiKey) return { success: false, statusCode: 401, error: 'API key not configured' };
+  const baseUrl = normalizeBaseUrl(llm.baseUrl || 'https://api.openai.com/v1');
+  const provider = llm.provider || 'openai';
+  const isMiniMax = provider === 'minimax';
+
+  const systemPrompt = input.systemPrompt || DEFAULT_LLM_SYSTEM_PROMPT;
+
+  // Build messages array: system + history + current prompt
+  const apiMessages: Array<{ role: string; content: string }> = [
+    { role: 'system', content: systemPrompt },
+  ];
+  if (input.messages && input.messages.length > 0) {
+    apiMessages.push(...input.messages);
+  } else {
+    apiMessages.push({ role: 'user', content: input.userPrompt });
+  }
+
+  const body: any = {
+    model: llm.model || (isMiniMax ? 'abab6.5-chat' : 'gpt-4o-mini'),
+    temperature: Math.min(Math.max(llm.temperature ?? 0.3, 0), isMiniMax ? 1 : 2),
+    max_tokens: llm.maxTokens || 2000,
+    messages: apiMessages,
+    stream: true,
+  };
+  if (llm.supportsJsonMode !== false && !isMiniMax) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const controller = new AbortController();
+  currentStreamController = controller;
+  const timeout = setTimeout(() => controller.abort(), (llm.timeout || 60) * 1000);
+
+  try {
+    logMain(`[llm:plan:stream] Request to ${baseUrl}/chat/completions, model=${body.model}`);
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${llm.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      let errorMsg = errorText.slice(0, 500);
+      try {
+        const errData = JSON.parse(errorText);
+        if (errData.error?.message) errorMsg = errData.error.message;
+        else if (errData.base_resp?.status_msg) errorMsg = errData.base_resp.status_msg;
+      } catch {}
+      logMain(`[llm:plan:stream] HTTP ${response.status}: ${errorMsg}`);
+      return { success: false, statusCode: response.status, error: errorMsg };
+    }
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let fullContent = '';
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data: ')) continue;
+        const data = trimmed.slice(6);
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data);
+          const delta = parsed.choices?.[0]?.delta?.content || '';
+          if (delta) {
+            fullContent += delta;
+            event.sender.send('llm:chunk', { delta });
+          }
+        } catch {
+          // ignore parse errors
+        }
+      }
+    }
+
+    logMain(`[llm:plan:stream] Done, content length=${fullContent.length}`);
+    event.sender.send('llm:done', { fullContent });
+    return { success: true, content: fullContent };
+
+  } catch (e: any) {
+    clearTimeout(timeout);
+    if (e.name === 'AbortError') {
+      logMain('[llm:plan:stream] Aborted by user');
+      return { success: false, statusCode: 0, error: 'cancelled' };
+    }
+    logMain(`[llm:plan:stream] Error: ${e.message}`);
+    return { success: false, statusCode: 0, error: e.message };
+  } finally {
+    currentStreamController = null;
+  }
+});
+
+ipcMain.on('llm:cancel', () => {
+  if (currentStreamController) {
+    logMain('[llm:cancel] Aborting current stream');
+    currentStreamController.abort();
+    currentStreamController = null;
+  }
 });
 
 ipcMain.handle('llm:testConnection', async () => {
@@ -900,7 +1067,32 @@ ipcMain.handle('llm:testConnection', async () => {
   const llm = settings.llm || {};
   if (!llm.apiKey) return { success: false, error: 'API key not configured' };
   const baseUrl = normalizeBaseUrl(llm.baseUrl || 'https://api.openai.com/v1');
+  const provider = llm.provider || 'openai';
+
   try {
+    // MiniMax does not have a /models endpoint; test with a minimal chat request
+    if (provider === 'minimax') {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${llm.apiKey}` },
+        body: JSON.stringify({ model: llm.model || 'abab6.5-chat', messages: [{ role: 'user', content: 'hi' }], max_tokens: 5 }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const text = await response.text().catch(() => '');
+      if (response.ok) {
+        try {
+          const data = JSON.parse(text);
+          if (data.base_resp && data.base_resp.status_code !== 0) {
+            return { success: false, error: data.base_resp.status_msg || `MiniMax error ${data.base_resp.status_code}` };
+          }
+        } catch {}
+        return { success: true, modelCount: 1 };
+      }
+      let errorMsg = text.slice(0, 200);
+      try { const err = JSON.parse(text); if (err.error?.message) errorMsg = err.error.message; } catch {}
+      return { success: false, statusCode: response.status, error: errorMsg };
+    }
+
     const response = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${llm.apiKey}` }, signal: AbortSignal.timeout(10000) });
     if (response.ok) { const data = await response.json(); return { success: true, modelCount: data.data?.length ?? 0 }; }
     return { success: false, statusCode: response.status, error: (await response.text().catch(() => '')).slice(0, 200) };
