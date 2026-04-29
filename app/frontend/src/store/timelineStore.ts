@@ -28,6 +28,9 @@ interface TimelineUIState {
 
   getClips: () => Clip[];
   getTimeline: () => Timeline | null;
+
+  addMarker: (time: number) => void;
+  removeMarker: (markerId: string) => void;
 }
 
 export const useTimelineStore = create<TimelineUIState>((set, get) => ({
@@ -81,5 +84,38 @@ export const useTimelineStore = create<TimelineUIState>((set, get) => ({
 
   getTimeline: () => {
     return useProjectStore.getState().getTimeline();
+  },
+
+  addMarker: (time: number) => {
+    const ps = useProjectStore.getState();
+    const timeline = ps.getTimeline();
+    if (!timeline) return;
+
+    const existingMarker = timeline.markers?.find(m => Math.abs(m.time - time) < 0.1);
+    if (existingMarker) return;
+
+    const newMarker = {
+      id: `marker_${Date.now()}`,
+      time,
+      label: '',
+      color: '#eab308',
+    };
+
+    if (!timeline.markers) {
+      timeline.markers = [];
+    }
+    timeline.markers.push(newMarker);
+    timeline.markers.sort((a, b) => a.time - b.time);
+
+    ps.markDirty();
+  },
+
+  removeMarker: (markerId: string) => {
+    const ps = useProjectStore.getState();
+    const timeline = ps.getTimeline();
+    if (!timeline || !timeline.markers) return;
+
+    timeline.markers = timeline.markers.filter(m => m.id !== markerId);
+    ps.markDirty();
   },
 }));

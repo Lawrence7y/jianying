@@ -9,9 +9,12 @@ export default function SaveGuard() {
   useEffect(() => {
     const api = window.electronAPI;
     if (!api?.onRequestSaveBeforeClose) return;
-    api.onRequestSaveBeforeClose(() => {
+    const removeListener = api.onRequestSaveBeforeClose(() => {
       if (isDirty) setShow(true);
     });
+    return () => {
+      if (removeListener) removeListener();
+    };
   }, [isDirty]);
 
   const handleSave = async () => {

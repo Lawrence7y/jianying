@@ -176,6 +176,7 @@ export default function TimelinePanel() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const timeline = useTimelineStore((s) => s.getTimeline());
   const playhead = useTimelineStore((s) => s.playhead);
   const zoom = useTimelineStore((s) => s.zoom);
@@ -479,6 +480,14 @@ export default function TimelinePanel() {
     observer.observe(container);
     return () => observer.disconnect();
   }, [draw]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const onScroll = () => setScrollLeft(container.scrollLeft);
+    container.addEventListener('scroll', onScroll, { passive: true });
+    return () => container.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (playheadFollow === 'off') return;
@@ -813,7 +822,23 @@ export default function TimelinePanel() {
     }
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const x = e.clientX - rect.left - LABEL_WIDTH;
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    // Click on ruler area → add/remove marker
+    if (mouseY >= 0 && mouseY < RULER_HEIGHT && mouseX >= LABEL_WIDTH) {
+      const time = Math.max(0, (mouseX - LABEL_WIDTH + scrollLeft) / zoom);
+      const tl = useTimelineStore.getState().getTimeline();
+      const existing = tl?.markers?.find((m: any) => Math.abs(m.time - time) < 0.1);
+      if (existing) {
+        useTimelineStore.getState().removeMarker(existing.id);
+      } else {
+        useTimelineStore.getState().addMarker(time);
+      }
+      return;
+    }
+
+    const x = mouseX - LABEL_WIDTH;
     const time = Math.max(0, x / zoom);
     requestSeek(time);
 
@@ -821,7 +846,7 @@ export default function TimelinePanel() {
     if (!tl) return;
     const result = clipAtTime(tl, time);
     if (result && 'mediaId' in result.clip) setActiveMediaId(result.clip.mediaId, 'timeline');
-  }, [zoom, requestSeek, setActiveMediaId]);
+  }, [zoom, scrollLeft, requestSeek, setActiveMediaId]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
@@ -1100,6 +1125,36 @@ export default function TimelinePanel() {
               onMouseLeave={handleMouseLeave}
               onWheel={handleWheel}
             />
+            {timeline?.markers && timeline.markers.length > 0 && (
+              <div style={{ position: 'absolute', top: 0, left: 0, width: canvasMinWidth, height: RULER_HEIGHT, pointerEvents: 'none' }}>
+                {timeline.markers.map((marker) => {
+                  const x = LABEL_WIDTH + marker.time * zoom - scrollLeft;
+                  if (x < LABEL_WIDTH - 12 || x > canvasMinWidth + 12) return null;
+                  return (
+                    <div
+                      key={marker.id}
+                      style={{
+                        position: 'absolute',
+                        left: x - 6,
+                        top: RULER_HEIGHT - 16,
+                        width: 12,
+                        height: 12,
+                        backgroundColor: marker.color || '#eab308',
+                        transform: 'rotate(45deg)',
+                        cursor: 'pointer',
+                        pointerEvents: 'auto',
+                        zIndex: 10,
+                      }}
+                      title={formatRuler(marker.time)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useTimelineStore.getState().removeMarker(marker.id);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
             {tooltip && (
               <div
                 style={{

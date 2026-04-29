@@ -2,33 +2,67 @@
 
 > **项目:** AIEdit — 剪映 Skill AI 剪辑工作台
 > **最后更新:** 2026-04-29
-> **已完成:** Phase 0 (Agent Tool框架 + Phase 1命令包装)
+> **已完成:** Phase 0-3 (AI Agent Tool Interface 全部完成)
 
 ---
 
-## 一、AI Agent Tool Interface（已部分完成）
+## 一、AI Agent Tool Interface ✅ 全部完成
 
-### ✅ 已完成
-- Phase 0: Tool Registry + Agent Bridge + SecurityMiddleware 核心框架
-- Phase 0: 14个 safe 级别信息工具（timeline.getClips, media.getList等）
-- Phase 1: 18个操作工具包装（timeline/export/smart/generate/ask）
-- Phase 1: aiCommandStore 集成 Agent Bridge（Action Injection模式）
-- Phase 1: Feature Flag 执行路径（默认关闭，向后兼容）
+### ✅ Phase 0: 核心框架
+- Tool Registry + Agent Bridge + SecurityMiddleware 核心框架
+- 14个 safe 级别信息工具（timeline.getClips, media.getList等）
 
-### ⏳ 待完成
+### ✅ Phase 1: 命令包装
+- 18个操作工具包装（timeline/export/smart/generate/ask）
+- aiCommandStore 集成 Agent Bridge（Action Injection模式）
+- Feature Flag 执行路径（默认关闭，向后兼容）
 
-#### Phase 2: LLM 直接输出 Tool Call 格式
-- [ ] 改造 LLM system prompt，不再要求输出 plan JSON，而是输出 Tool Call JSON
-- [ ] 改造 `llmPlanParser.ts`，支持解析 `{"tool": "xxx", "parameters": {...}}` 格式
-- [ ] 改造 `aiCommandStore.parseAndPlan()`，处理 Tool Call 结果而非 plan 对象
-- [ ] 定义 Tool Call 流式输出协议（SSE chunk 中嵌入 tool 标记）
-- [ ] 与现有规则模式保持兼容
+### ✅ Phase 2: LLM Tool Call 格式
+- System Prompt 改造为"思考+Tool Call"格式
+- 解析器支持新格式（【TOOL_CALL】标记）+ 旧格式fallback
+- Agent循环逻辑（执行→反馈→继续）
+- UI展示思考过程和Tool Call卡片
 
-#### Phase 3: 多轮 Tool Call
-- [ ] 支持 AI 先调用 safe 工具获取信息，分析后再调用操作工具
-- [ ] 实现多轮对话状态机（信息获取 → 分析 → 决策 → 执行）
-- [ ] Agent Bridge 的 `executeBatch` 支持条件执行（根据前一轮结果决定下一步）
-- [ ] UI 展示多轮执行过程（每轮Tool Call的结果和AI的推理过程）
+### ✅ Phase 3: 错误恢复
+- 重试次数追踪（基于tool+parameters组合）
+- 反馈消息增强（显示重试选项）
+- UI展示重试信息（黄色标识）
+- 最多2次重试限制
+
+---
+
+## AI接口状态总结
+
+### ✅ 已完成的AI接口
+
+| 接口类型 | 数量 | 说明 |
+|---------|------|------|
+| **信息获取工具** | 14个 | safe级别，自动执行 |
+| **操作工具** | 17个 | normal/dangerous级别，需确认 |
+| **澄清工具** | 1个 | safe级别，向用户提问 |
+| **总计** | **32个** | 全部就绪 |
+
+### ✅ AI调用能力
+
+| 能力 | 状态 | 说明 |
+|------|------|------|
+| **单轮Tool Call** | ✅ | LLM输出思考+Tool Call |
+| **多轮Agent循环** | ✅ | 执行→反馈→继续 |
+| **错误恢复** | ✅ | LLM决策重试策略 |
+| **权限控制** | ✅ | safe/normal/dangerous三级 |
+| **UI展示** | ✅ | 思考过程、Tool Call卡片、执行历史 |
+
+### ✅ 外部AI调用接口
+
+外部AI可以通过以下方式调用：
+
+1. **HTTP API**（后端）：`http://localhost:8910/` + 各端点
+2. **IPC接口**（Electron）：`window.electronAPI.llmPlanStream()`
+3. **Tool Call格式**：`{"tool":"timeline.addClip","parameters":{...}}`
+
+---
+
+## 二、未完成任务清单
 
 ---
 

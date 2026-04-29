@@ -22,7 +22,7 @@ export interface ElectronAPI {
   checkPathExists: (filePath: string) => Promise<boolean>;
   checkPathWritable: (dirPath: string) => Promise<boolean>;
   setDirty: (dirty: boolean) => Promise<void>;
-  onRequestSaveBeforeClose: (callback: () => void) => void;
+  onRequestSaveBeforeClose: (callback: () => void) => () => void;
   forceClose: () => void;
   runDependencyCheck: (inputs: Record<string, string>) => Promise<any[]>;
   depsCheckAll: (settings: Record<string, string>) => Promise<any[]>;
@@ -67,6 +67,9 @@ const api: ElectronAPI = {
   setDirty: (dirty: boolean) => ipcRenderer.invoke('project:setDirty', dirty),
   onRequestSaveBeforeClose: (callback: () => void) => {
     ipcRenderer.on('project:requestSaveBeforeClose', callback);
+    return () => {
+      ipcRenderer.removeListener('project:requestSaveBeforeClose', callback);
+    };
   },
   forceClose: () => ipcRenderer.send('project:forceClose'),
   runDependencyCheck: (inputs: Record<string, string>) => ipcRenderer.invoke('dependency:check', inputs),

@@ -1,6 +1,7 @@
 import { useTaskStore } from '../store/taskStore';
 import { useProjectStore } from '../store/projectStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { showToast } from '../utils/toast';
 import { startExport, getExportStatus } from './backendClient';
 import type { Timeline, MediaClip } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
@@ -158,12 +159,13 @@ export async function exportVideo(options?: ExportOptions): Promise<string | nul
       const poll = setInterval(async () => {
         const status = await getExportStatus(result.jobId);
         taskStore.updateProgress(task.id, status.progress, status.status);
-        if (status.status === 'success') { clearInterval(poll); taskStore.markSuccess(task.id); resolve(status.outputPath ?? null); }
-        if (status.status === 'failed') { clearInterval(poll); taskStore.markFailed(task.id, status.error || ''); reject(new Error(status.error)); }
+        if (status.status === 'success') { clearInterval(poll); taskStore.markSuccess(task.id); showToast('导出完成', 'success'); resolve(status.outputPath ?? null); }
+        if (status.status === 'failed') { clearInterval(poll); taskStore.markFailed(task.id, status.error || ''); showToast('导出失败', 'error'); reject(new Error(status.error)); }
       }, 500);
     });
   } catch (e: any) {
     taskStore.markFailed(task.id, e.message);
+    showToast('导出失败', 'error');
     throw e;
   }
 }
