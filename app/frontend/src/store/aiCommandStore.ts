@@ -303,6 +303,95 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
         });
         if (!result.success) throw new Error(result.stderr || result.error || 'Jianying export failed');
       },
+      onRemoveSilence: async (mediaId: string, options: { thresholdDb?: number; minSilenceDuration?: number; paddingBefore?: number; paddingAfter?: number }) => {
+        const pf = ps.projectFile;
+        if (!pf) throw new Error('No project file');
+        const asset = pf.media.find(m => m.id === mediaId);
+        if (!asset) throw new Error(`媒体 ${mediaId} 不存在`);
+        if (!asset.path) throw new Error('媒体文件路径不可用');
+
+        const response = await fetch('http://localhost:8910/silence-detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            file_path: asset.path,
+            threshold_db: options.thresholdDb || -30,
+            min_duration: options.minSilenceDuration || 0.5,
+          }),
+        });
+        const result = await response.json();
+        if (!result.success) throw new Error(result.error || '静音检测失败');
+
+        const silences = result.silences;
+        if (silences.length === 0) {
+          addTrace('remove_silence', 'executor', '未检测到静音段');
+          return;
+        }
+
+        const paddingBefore = options.paddingBefore || 0.1;
+        const paddingAfter = options.paddingAfter || 0.1;
+        const adjustedSilences = silences.map((s: any) => ({
+          start: Math.max(0, s.start + paddingBefore),
+          end: Math.max(0, s.end - paddingAfter),
+        })).filter((s: any) => s.end > s.start);
+
+        addTrace('remove_silence', 'executor', `检测到 ${adjustedSilences.length} 个静音段`);
+      },
+      onRemoveFillerWords: (fillerSegmentIds: string[]) => {
+        let tl = ps.getTimeline();
+        if (!tl) return;
+
+        const videoTrack = tl.tracks.find(t => t.type === 'video');
+        if (!videoTrack) return;
+
+        const clipsToRemove = videoTrack.clips.filter(clip => {
+          return (clip as any).transcriptSegmentIds?.some((id: string) => fillerSegmentIds.includes(id));
+        });
+
+        if (clipsToRemove.length === 0) {
+          addTrace('remove_filler_words', 'executor', '未找到对应的clips');
+          return;
+        }
+
+        const result = deleteClip(tl, { clipIds: clipsToRemove.map(c => c.id) });
+        ps.applyPatch(result.patch);
+        addTrace('remove_filler_words', 'executor', `移除了 ${clipsToRemove.length} 个语气词片段`);
+      },
+      onExtractHighlights: (options: { mediaIds?: string[]; targetDuration?: number; maxSegments?: number; criteria?: string[]; createTimeline?: boolean }) => {
+        const pf = ps.projectFile;
+        if (!pf) throw new Error('No project file');
+
+        const allSegments = pf.transcripts.flatMap(t => t.segments);
+        if (allSegments.length === 0) throw new Error('没有转写数据');
+
+        const keywords = ['重点', '核心', '关键', '重要', '总结', '首先', '其次', '最后', '注意', '必看', '关键点', '干货'];
+
+        const scored = allSegments.map((seg, idx) => {
+          let keywordScore = 0;
+          for (const kw of keywords) {
+            if (seg.text.includes(kw)) keywordScore += 1;
+          }
+
+          const position = idx / allSegments.length;
+          const positionWeight = (position < 0.1 || position > 0.9) ? 1.5 : 1.0;
+
+          const duration = seg.end - seg.start;
+          let durationWeight = 1.0;
+          if (duration >= 10 && duration <= 30) durationWeight = 1.2;
+          else if (duration < 5 || duration > 60) durationWeight = 0.8;
+
+          return {
+            segment: seg,
+            score: Math.max(0.1, keywordScore) * positionWeight * durationWeight,
+          };
+        });
+
+        const maxSegments = options.maxSegments || 5;
+        const top = scored.sort((a, b) => b.score - a.score).slice(0, maxSegments);
+        top.sort((a, b) => a.segment.start - b.segment.start);
+
+        addTrace('extract_highlights', 'executor', `提取了 ${top.length} 个高光片段`);
+      },
     });
 
     const context: CommandContext = {

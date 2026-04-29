@@ -23,12 +23,16 @@ export interface AiCommandExecutorCallbacks {
   onExportAudio?: () => void | Promise<void>;
   onExportJianying?: () => void | Promise<void>;
   onAddClipsFromRanges?: (ranges: Array<{mediaId: string; sourceIn: number; sourceOut: number}>) => void;
+  onRemoveSilence?: (mediaId: string, options: { thresholdDb?: number; minSilenceDuration?: number; paddingBefore?: number; paddingAfter?: number }) => void | Promise<void>;
+  onRemoveFillerWords?: (fillerSegmentIds: string[]) => void;
+  onExtractHighlights?: (options: { mediaIds?: string[]; targetDuration?: number; maxSegments?: number; criteria?: string[]; createTimeline?: boolean }) => void;
 }
 
 const IMPLEMENTED_TYPES = new Set([
   'create_clip_from_transcript', 'create_clips_from_ranges', 'delete_clip',
   'trim_clip', 'split_clip', 'move_clip', 'reorder_clips',
   'export_final_video', 'export_jianying_draft', 'export_audio_only',
+  'remove_silence', 'remove_filler_words', 'extract_highlights',
 ]);
 
 export function createCommandExecutor(
@@ -47,6 +51,9 @@ export function createCommandExecutor(
     onExportAudio,
     onExportJianying,
     onAddClipsFromRanges,
+    onRemoveSilence,
+    onRemoveFillerWords,
+    onExtractHighlights,
   } = callbacks;
 
   function resolveSelectedSegments(ids: string[], context: CommandContext): SelectedSegment[] {
@@ -216,6 +223,55 @@ export function createCommandExecutor(
             addTrace(command.id, 'executor', `执行失败: 剪映草稿导出`, { error: e.message });
             return { commandId: command.id, status: 'failed', message: `剪映草稿导出失败: ${e.message}` };
           }
+        case 'remove_silence': {
+          const mediaId = payload.mediaId as string;
+          if (!mediaId) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无媒体 ID' });
+            return { commandId: command.id, status: 'failed', message: '无媒体 ID' };
+          }
+          if (!onRemoveSilence) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '静音移除回调未接入' });
+            return { commandId: command.id, status: 'failed', message: '静音移除功能未就绪' };
+          }
+          try {
+            await onRemoveSilence(mediaId, {
+              thresholdDb: payload.thresholdDb,
+              minSilenceDuration: payload.minSilenceDuration,
+              paddingBefore: payload.paddingBefore,
+              paddingAfter: payload.paddingAfter,
+            });
+            addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+            return { commandId: command.id, status: 'success', message: '静音检测完成' };
+          } catch (e: any) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: e.message });
+            return { commandId: command.id, status: 'failed', message: `静音移除失败: ${e.message}` };
+          }
+        }
+        case 'remove_filler_words': {
+          const fillerSegmentIds = payload.fillerSegmentIds as string[];
+          if (!fillerSegmentIds || fillerSegmentIds.length === 0) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '无语气词片段 ID' });
+            return { commandId: command.id, status: 'failed', message: '无语气词片段 ID' };
+          }
+          onRemoveFillerWords?.(fillerSegmentIds);
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: `已移除 ${fillerSegmentIds.length} 个语气词片段` };
+        }
+        case 'extract_highlights': {
+          if (!onExtractHighlights) {
+            addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: '高光提取回调未接入' });
+            return { commandId: command.id, status: 'failed', message: '高光提取功能未就绪' };
+          }
+          onExtractHighlights({
+            mediaIds: payload.mediaIds,
+            targetDuration: payload.targetDuration,
+            maxSegments: payload.maxSegments,
+            criteria: payload.criteria,
+            createTimeline: payload.createTimeline,
+          });
+          addTrace(command.id, 'executor', `执行成功: ${command.type}`);
+          return { commandId: command.id, status: 'success', message: '高光片段提取完成' };
+        }
         default:
           addTrace(command.id, 'executor', `执行失败: ${command.type}`, { error: `未实现: ${command.type}` });
           return { commandId: command.id, status: 'failed', message: `未实现: ${command.type}` };
