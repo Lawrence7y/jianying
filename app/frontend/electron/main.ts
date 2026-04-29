@@ -963,93 +963,106 @@ ipcMain.handle('llm:plan:stream', async (event, input: {
     apiMessages.push({ role: 'user', content: input.userPrompt });
   }
 
-  const body: any = {
-    model: llm.model || (isMiniMax ? 'abab6.5-chat' : 'gpt-4o-mini'),
-    temperature: Math.min(Math.max(llm.temperature ?? 0.3, 0), isMiniMax ? 1 : 2),
-    max_tokens: llm.maxTokens || 2000,
-    messages: apiMessages,
-    stream: true,
-  };
-  if (llm.supportsJsonMode !== false && !isMiniMax) {
-    body.response_format = { type: 'json_object' };
-  }
-
-  const controller = new AbortController();
-  currentStreamController = controller;
-  const timeout = setTimeout(() => controller.abort(), (llm.timeout || 60) * 1000);
-
-  try {
-    logMain(`[llm:plan:stream] Request to ${baseUrl}/chat/completions, model=${body.model}`);
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${llm.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      let errorMsg = errorText.slice(0, 500);
-      try {
-        const errData = JSON.parse(errorText);
-        if (errData.error?.message) errorMsg = errData.error.message;
-        else if (errData.base_resp?.status_msg) errorMsg = errData.base_resp.status_msg;
-      } catch {}
-      logMain(`[llm:plan:stream] HTTP ${response.status}: ${errorMsg}`);
-      return { success: false, statusCode: response.status, error: errorMsg };
+  const makeStreamRequest = async (useJsonMode: boolean): Promise<{ success: boolean; content?: string; statusCode?: number; error?: string }> => {
+    const body: any = {
+      model: llm.model || (isMiniMax ? 'abab6.5-chat' : 'gpt-4o-mini'),
+      temperature: Math.min(Math.max(llm.temperature ?? 0.3, 0), isMiniMax ? 1 : 2),
+      max_tokens: llm.maxTokens || 2000,
+      messages: apiMessages,
+      stream: true,
+    };
+    if (useJsonMode && llm.supportsJsonMode !== false && !isMiniMax) {
+      body.response_format = { type: 'json_object' };
     }
 
-    const reader = response.body!.getReader();
-    const decoder = new TextDecoder();
-    let fullContent = '';
-    let buffer = '';
+    const controller = new AbortController();
+    currentStreamController = controller;
+    const timeout = setTimeout(() => controller.abort(), llm.timeout || 60000);
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    try {
+      logMain(`[llm:plan:stream] Request to ${baseUrl}/chat/completions, model=${body.model}, jsonMode=${useJsonMode}`);
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${llm.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data: ')) continue;
-        const data = trimmed.slice(6);
-        if (data === '[DONE]') continue;
-
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        let errorMsg = errorText.slice(0, 500);
         try {
-          const parsed = JSON.parse(data);
-          const delta = parsed.choices?.[0]?.delta?.content || '';
-          if (delta) {
-            fullContent += delta;
-            event.sender.send('llm:chunk', { delta });
+          const errData = JSON.parse(errorText);
+          if (errData.error?.message) errorMsg = errData.error.message;
+          else if (errData.base_resp?.status_msg) errorMsg = errData.base_resp.status_msg;
+        } catch {}
+        logMain(`[llm:plan:stream] HTTP ${response.status}: ${errorMsg}`);
+        return { success: false, statusCode: response.status, error: errorMsg };
+      }
+
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let fullContent = '';
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.startsWith('data: ')) continue;
+          const data = trimmed.slice(6);
+          if (data === '[DONE]') continue;
+
+          try {
+            const parsed = JSON.parse(data);
+            const delta = parsed.choices?.[0]?.delta?.content || '';
+            if (delta) {
+              fullContent += delta;
+              event.sender.send('llm:chunk', { delta });
+            }
+          } catch {
+            // ignore parse errors
           }
-        } catch {
-          // ignore parse errors
         }
       }
-    }
 
-    logMain(`[llm:plan:stream] Done, content length=${fullContent.length}`);
-    event.sender.send('llm:done', { fullContent });
-    return { success: true, content: fullContent };
+      logMain(`[llm:plan:stream] Done, content length=${fullContent.length}`);
+      event.sender.send('llm:done', { fullContent });
+      return { success: true, content: fullContent };
 
-  } catch (e: any) {
-    clearTimeout(timeout);
-    if (e.name === 'AbortError') {
-      logMain('[llm:plan:stream] Aborted by user');
-      return { success: false, statusCode: 0, error: 'cancelled' };
+    } catch (e: any) {
+      clearTimeout(timeout);
+      if (e.name === 'AbortError') {
+        logMain('[llm:plan:stream] Aborted by user');
+        return { success: false, statusCode: 0, error: 'cancelled' };
+      }
+      logMain(`[llm:plan:stream] Error: ${e.message}`);
+      return { success: false, statusCode: 0, error: e.message };
+    } finally {
+      currentStreamController = null;
     }
-    logMain(`[llm:plan:stream] Error: ${e.message}`);
-    return { success: false, statusCode: 0, error: e.message };
-  } finally {
-    currentStreamController = null;
+  };
+
+  // First attempt with json_mode (if supported)
+  let result = await makeStreamRequest(true);
+
+  // If 400 error and json_mode might be the cause, retry without it
+  if (!result.success && result.statusCode === 400 && llm.supportsJsonMode !== false && provider !== 'minimax') {
+    logMain('[llm:plan:stream] Retrying without json_mode due to 400 error');
+    result = await makeStreamRequest(false);
   }
+
+  return result;
 });
 
 ipcMain.on('llm:cancel', () => {
