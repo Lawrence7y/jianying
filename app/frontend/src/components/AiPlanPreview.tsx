@@ -103,7 +103,7 @@ export default function AiPlanPreview() {
               {plan.generatedText && (
                 <div style={{ marginTop: 8, padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12, lineHeight: 1.6 }}>
                   <p style={{ fontWeight: 600, marginBottom: 4 }}>标题/摘要建议</p>
-                  {plan.generatedText.titles.map((title, index) => (
+                  {(plan.generatedText.titles ?? []).map((title, index) => (
                     <div key={index}>标题 {index + 1}：{title}</div>
                   ))}
                   <p style={{ marginTop: 6 }}>摘要：{plan.generatedText.summary}</p>

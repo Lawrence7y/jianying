@@ -43,3 +43,63 @@
 |------|------|------|
 | 1+2 | `0d0dd70` | 布局重构 + AI升级 + 多LLM |
 | 3 | `17ea4db` | 剪映草稿导入 |
+| A+B+C+D | multiple | AI对话增强 + 命令扩展 + 设置生效 + 预览增强 |
+
+---
+
+## New Phases: 2026-04-29 AI Agent Interface
+
+### Phase 0: AI Agent Tool Interface (MCP风格) 🔄
+- [ ] V0: Tool Registry核心框架
+- [ ] V0: Agent Bridge API + 安全中间层
+- [ ] V0: 现有18命令包装为Tool
+- [ ] V0: 信息获取类Tool (safe级别)
+- [ ] V0: 与现有命令系统集成（向后兼容）
+- **Status:** in_progress
+
+### Phase 1: 体验增强
+- [ ] 12: 时间线标记系统
+- [ ] 13: 后台导出（不阻塞UI）
+- [ ] 14: 项目模板系统
+- **Status:** pending
+
+### Phase 2: AI核心
+- [ ] 1: 风格模仿剪辑
+- [ ] 2: 自动分镜检测
+- **Status:** pending
+
+### Phase 3: 智能增强
+- [ ] 3: BGM节拍对齐
+- [ ] 4: 多平台版本生成
+- [ ] 6: 智能封面帧
+- [ ] 7: 批量水印/片头片尾
+- **Status:** pending
+
+### Phase 4: 创意工具
+- [ ] 5: AI配音与音色克隆
+- [ ] 8: 智能调色LUT
+- [ ] 9: 语音控制剪辑
+- **Status:** pending
+
+## Session 2026-04-28: 项目评审
+
+### Review Scope
+- [completed] 从人机交互、功能完整性、测试可通过性、功能可实现性四个维度复核当前项目状态
+- [completed] 交叉核对现有 QA 文档与源码实现，确认哪些问题仍然存在
+- [completed] 运行可用的校验/测试命令，区分“代码可推断”和“实际已验证”
+
+## Session 2026-04-28: 评审问题修复
+
+### Fix Scope
+- [in_progress] 先补 RED 验证，覆盖导出失败恢复、批量导出入口、首次向导 API Key、LLM 配置同步、AI 批量转写、快捷键状态与 AI 设置文案
+- [pending] 逐项实现最小修复，优先处理当前可直接复现/验证的问题
+- [pending] 重新运行相关 verify/build 命令，确认修复生效且无回归
+
+## Session 2026-04-28: ��ģ̬�زĿɼ������
+
+### Design Scope
+- [completed] ȷ�ϵ�ǰ LLM ��·ֻ�ܿ����ı������ģ�����ֱ�ӿ����ϴ���Ƶ�ز�
+- [completed] ��ȷ��ƷĿ�꣺�ڲ��ܱ�֤���ﻯ�Ӿ���������ʱ�����ϡ�AI �����زġ�������
+- [completed] ���û�����ܹ����򣺶� provider ͨ���Ӿ�����ܹ��������ǵ� provider �ػ�
+- [in_progress] �����ʽ����ĵ�����ȷ��֡���Ӿ�ժҪ�����á����桢���˺Ͳ��Ա߽�
+- [pending] �ȴ��û�ȷ������ĵ����ٽ���ʵ�ּƻ��� TDD ���

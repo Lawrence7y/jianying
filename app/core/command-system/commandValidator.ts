@@ -42,21 +42,32 @@ export function validateCommand(command: AiCommandEnvelope, context: CommandCont
     }
   }
 
-  // trackId 引用
-  const trackIds = new Set(context.timeline.tracks.map((t) => t.id));
-  if (typeof payload.targetTrackId === 'string' && !trackIds.has(payload.targetTrackId)) {
-    errors.push(`Track not found: ${payload.targetTrackId}`);
-  }
-
-  // clipId 引用
-  const allClipIds = new Set(context.timeline.tracks.flatMap((t) => t.clips.map((c) => c.id)));
-  if (typeof payload.clipId === 'string' && !allClipIds.has(payload.clipId)) {
-    errors.push(`Clip not found: ${payload.clipId}`);
-  }
-  if (Array.isArray(payload.clipIds)) {
-    for (const cid of payload.clipIds as string[]) {
-      if (!allClipIds.has(cid)) errors.push(`Clip not found: ${cid}`);
+  // trackId / clipId 引用 (需要 timeline)
+  if (context.timeline) {
+    const trackIds = new Set(context.timeline.tracks.map((t) => t.id));
+    if (typeof payload.targetTrackId === 'string' && !trackIds.has(payload.targetTrackId)) {
+      errors.push(`Track not found: ${payload.targetTrackId}`);
     }
+
+    const allClipIds = new Set(context.timeline.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+    if (typeof payload.clipId === 'string' && !allClipIds.has(payload.clipId)) {
+      errors.push(`Clip not found: ${payload.clipId}`);
+    }
+    if (Array.isArray(payload.clipIds)) {
+      for (const cid of payload.clipIds as string[]) {
+        if (!allClipIds.has(cid)) errors.push(`Clip not found: ${cid}`);
+      }
+    }
+
+    // 4. 时间范围检查 (trim, split)
+    if (command.type === 'split_clip' && typeof payload.time === 'number') {
+      const clip = context.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === payload.clipId);
+      if (clip && (payload.time <= clip.timelineIn || payload.time >= clip.timelineOut)) {
+        errors.push(`Split time ${payload.time} is outside clip bounds`);
+      }
+    }
+  } else if (payload.targetTrackId || payload.clipId || payload.clipIds) {
+    errors.push('Timeline is not available');
   }
 
   // transcript 引用
@@ -72,14 +83,6 @@ export function validateCommand(command: AiCommandEnvelope, context: CommandCont
       if (!allSegmentIds.has(segmentId)) {
         errors.push(`Transcript segment not found: ${segmentId}`);
       }
-    }
-  }
-
-  // 4. 时间范围检查 (trim, split)
-  if (command.type === 'split_clip' && typeof payload.time === 'number') {
-    const clip = context.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === payload.clipId);
-    if (clip && (payload.time <= clip.timelineIn || payload.time >= clip.timelineOut)) {
-      errors.push(`Split time ${payload.time} is outside clip bounds`);
     }
   }
 

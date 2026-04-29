@@ -19,6 +19,19 @@ import { useSettingsStore } from './settingsStore';
 import { addClipsFromSegments, createClip, deleteClip, trimClip } from '@core/timeline-model';
 import type { TimelinePatch } from '@core/timeline-model';
 import type { SelectedSegment } from '@core/project-model/projectTypes';
+import { createAgentBridge } from '@core/agent-tools';
+import type { ToolActions } from '@core/agent-tools';
+
+// Phase 2: Agent循环状态
+export interface AgentRound {
+  round: number;
+  thought: string;
+  toolCall: { tool: string; parameters: Record<string, any> };
+  result: { success: boolean; data?: any; error?: string };
+  timestamp: string;
+  retryCount?: number;      // 本次Tool Call已重试次数
+  isRetry?: boolean;        // 是否是重试执行
+}
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -61,6 +74,16 @@ interface AiCommandStoreState {
   confirmPlan: () => void;
   cancelPlan: () => void;
   undoLast: () => void;
+
+  // Phase 2: Agent循环状态
+  agentLoopActive: boolean;
+  agentLoopRound: number;
+  agentLoopHistory: AgentRound[];
+  agentLoopMaxRounds: number;
+  startAgentLoop: () => void;
+  stopAgentLoop: () => void;
+  addAgentRound: (round: AgentRound) => void;
+  clearAgentHistory: () => void;
 }
 
 function buildContext(): PlannerContext {
@@ -101,6 +124,11 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   streamingContent: '',
   isStreaming: false,
   recentCommands: JSON.parse(localStorage.getItem('aiedit_recent_commands') || '[]'),
+  // Phase 2: Agent循环状态初始值
+  agentLoopActive: false,
+  agentLoopRound: 0,
+  agentLoopHistory: [],
+  agentLoopMaxRounds: 5,
   togglePlanner: () => set((s) => ({
     useLLM: !s.useLLM,
     plannerProvider: s.useLLM ? ruleBasedPlanner : llmPlannerProvider,
@@ -151,6 +179,8 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
     try {
       const ctx = buildContext();
       if (useLLM) {
+        // Phase 2: 启动Agent循环
+        get().startAgentLoop();
         const aiSettings = useSettingsStore.getState().ai;
         const contextWindowSize = aiSettings.contextMemory ? 10 : 0;
         const recentMessages = updatedMessages.slice(-contextWindowSize).map(m => ({
@@ -212,7 +242,7 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   },
 
   confirmPlan: () => {
-    const { currentPlan } = get();
+    const { currentPlan, agentLoopActive, agentLoopRound, agentLoopMaxRounds } = get();
     if (!currentPlan || currentPlan.status !== 'ready') return;
     if (currentPlan.commands.length === 0) {
       if (currentPlan.generatedText) {
@@ -234,7 +264,7 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
       addTrace(currentPlan.id, 'history', 'before snapshot saved');
     }
 
-    const executor = createCommandExecutor({
+    const callbacks: Parameters<typeof createCommandExecutor>[0] = {
       onSelectTranscript: (ids) => {
         useUIStore.getState().setSelectedTranscriptIds(ids);
       },
@@ -478,7 +508,42 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
           }
         }
       },
+    };
+
+    // Phase 1: Build actions for Agent Bridge
+    const actions = {
+      addClipFromTranscript: callbacks.onAddClipFromTranscript!,
+      addClipsFromRanges: callbacks.onAddClipsFromRanges!,
+      deleteClips: callbacks.onDeleteClip!,
+      trimClip: callbacks.onTrimClip!,
+      splitClip: callbacks.onSplitClip!,
+      moveClip: callbacks.onMoveClip!,
+      reorderClips: callbacks.onReorderClips!,
+      removeSilence: callbacks.onRemoveSilence!,
+      removeFillerWords: callbacks.onRemoveFillerWords!,
+      extractHighlights: callbacks.onExtractHighlights!,
+      compressToDuration: callbacks.onCompressToDuration!,
+      generateSubtitles: callbacks.onGenerateSubtitles!,
+      generateTitle: callbacks.onGenerateTitle!,
+      generateCoverCopy: callbacks.onGenerateCoverCopy!,
+      exportJianying: callbacks.onExportJianying!,
+      exportVideo: callbacks.onExportVideo!,
+      exportAudio: callbacks.onExportAudio!,
+      createExportJob: callbacks.onCreateExportJob!,
+    } as unknown as ToolActions;
+
+    // Phase 1: Create Agent Bridge context
+    const bridge = createAgentBridge({
+      projectId: ps.projectFile?.project.id ?? '',
+      projectFile: ps.projectFile,
+      timeline: ps.getTimeline(),
+      media: ps.projectFile?.media ?? [],
+      transcripts: ps.projectFile?.transcripts ?? [],
+      settings: useSettingsStore.getState(),
+      actions,
     });
+
+    const executor = createCommandExecutor(callbacks);
 
     const context: CommandContext = {
       projectId: ps.projectFile?.project.id ?? '',
@@ -488,13 +553,149 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
       settings: ps.projectFile?.settingsSnapshot ?? ({} as any),
     };
 
+    // Phase 2: Agent循环执行
+    if (agentLoopActive && currentPlan.toolCall) {
+      (async () => {
+        try {
+          const toolCall = currentPlan.toolCall!;
+          const agentBridge = createAgentBridge({
+            projectId: context.projectId,
+            projectFile: ps.projectFile,
+            timeline: context.timeline,
+            media: context.media,
+            transcripts: context.transcripts,
+            settings: context.settings,
+            actions: {} as any,
+          });
+
+          const result = await agentBridge.execute(toolCall);
+
+          // Phase 3: 追踪重试次数
+          const currentToolCallKey = `${toolCall.tool}:${JSON.stringify(toolCall.parameters)}`;
+          const lastRetryCount = get().agentLoopHistory
+            .filter(r => `${r.toolCall.tool}:${JSON.stringify(r.toolCall.parameters)}` === currentToolCallKey)
+            .reduce((max, r) => Math.max(max, r.retryCount || 0), 0);
+
+          const newRetryCount = result.success ? 0 : lastRetryCount + 1;
+
+          const round: AgentRound = {
+            round: agentLoopRound + 1,
+            thought: currentPlan.summary,
+            toolCall: toolCall,
+            result: result,
+            timestamp: new Date().toISOString(),
+            retryCount: newRetryCount,
+            isRetry: newRetryCount > 0,
+          };
+          get().addAgentRound(round);
+
+          if (agentLoopRound + 1 >= agentLoopMaxRounds) {
+            const assistantMsg: ChatMessage = {
+              role: 'assistant',
+              content: `已达到最大执行轮数（${agentLoopMaxRounds}轮），Agent循环结束。`,
+              timestamp: new Date().toISOString(),
+            };
+            set({
+              messages: [...get().messages, assistantMsg],
+              mode: 'done',
+              lastError: null,
+              agentLoopActive: false,
+            });
+            return;
+          }
+
+          const feedbackMsg = buildFeedbackMessage(toolCall.tool, result, newRetryCount);
+          const feedbackMessages = [
+            ...get().messages,
+            { role: 'user' as const, content: feedbackMsg, timestamp: new Date().toISOString() },
+          ];
+
+          set({
+            messages: feedbackMessages,
+            mode: 'planning',
+            isStreaming: true,
+            streamingContent: '',
+          });
+
+          const ctx = buildContext();
+          const nextPlan = await (llmPlannerProvider as any).planStream({
+            userPrompt: feedbackMsg,
+            context: ctx,
+            messages: feedbackMessages.slice(-10).map(m => ({
+              role: m.role, content: m.content,
+            })),
+            onChunk: (delta: string) => {
+              set((s) => ({ streamingContent: s.streamingContent + delta }));
+            },
+          });
+
+          if (nextPlan.status === 'complete') {
+            const assistantMsg: ChatMessage = {
+              role: 'assistant',
+              content: nextPlan.summary || '所有操作已完成。',
+              timestamp: new Date().toISOString(),
+            };
+            set({
+              messages: [...get().messages, assistantMsg],
+              mode: 'done',
+              lastError: null,
+              agentLoopActive: false,
+            });
+            return;
+          }
+
+          const assistantMsg: ChatMessage = {
+            role: 'assistant',
+            content: nextPlan.summary || get().streamingContent.slice(0, 200),
+            timestamp: new Date().toISOString(),
+            planId: nextPlan.id,
+          };
+          set({
+            messages: [...get().messages, assistantMsg],
+            currentPlan: nextPlan,
+            mode: 'plan_ready',
+            isStreaming: false,
+            streamingContent: '',
+          });
+
+        } catch (e: any) {
+          addTrace('agent_loop', 'executor', `Agent循环失败: ${e.message}`);
+          set({
+            mode: 'error',
+            lastError: `Agent循环失败: ${e.message}`,
+            agentLoopActive: false,
+          });
+        }
+      })();
+      return;
+    }
+
+    // Phase 1: Feature flag for Agent Bridge execution
+    const useAgentBridge = false; // TODO: 在设置中添加开关
+
     // Atomic execution with rollback
     (async () => {
       let failedAt = -1;
       let failReason = '';
       for (let i = 0; i < currentPlan.commands.length; i++) {
         try {
-          const result = await executor.execute(currentPlan.commands[i], context);
+          let result: any;
+          if (useAgentBridge) {
+            // Agent Bridge path
+            const cmd = currentPlan.commands[i];
+            const toolName = mapCommandTypeToToolName(cmd.type);
+            const bridgeResult = await bridge.execute({
+              tool: toolName,
+              parameters: cmd.payload,
+            });
+            result = {
+              status: bridgeResult.success ? 'success' : 'failed',
+              message: bridgeResult.error || bridgeResult.data,
+            };
+          } else {
+            // Legacy executor path
+            result = await executor.execute(currentPlan.commands[i], context);
+          }
           if (result.status !== 'success') {
             failedAt = i;
             failReason = result.message || '';
@@ -549,4 +750,97 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
     ps.markDirty();
     set({ mode: 'done', lastError: null });
   },
+
+  // Phase 2: Agent循环方法
+  startAgentLoop: () => set({
+    agentLoopActive: true,
+    agentLoopRound: 0,
+    agentLoopHistory: [],
+  }),
+
+  stopAgentLoop: () => set({
+    agentLoopActive: false,
+  }),
+
+  addAgentRound: (round: AgentRound) => set((state) => ({
+    agentLoopRound: state.agentLoopRound + 1,
+    agentLoopHistory: [...state.agentLoopHistory, round],
+  })),
+
+  clearAgentHistory: () => set({
+    agentLoopHistory: [],
+    agentLoopRound: 0,
+  }),
 }));
+
+// Phase 2: 构建Agent循环反馈消息（Phase 3: 增强重试指示）
+function buildFeedbackMessage(
+  toolName: string, 
+  result: { success: boolean; data?: any; error?: string },
+  retryCount: number = 0,
+  maxRetries: number = 2
+): string {
+  const ps = useProjectStore.getState();
+  const timeline = ps.getTimeline();
+  const clipCount = timeline?.tracks?.reduce((sum: number, t: any) => sum + (t.clips?.length || 0), 0) || 0;
+  const duration = timeline ? Math.max(0, ...timeline.tracks.flatMap((t: any) => t.clips.map((c: any) => c.timelineOut))) : 0;
+
+  let feedback = `Tool 执行结果：\n`;
+  feedback += `- 工具: ${toolName}\n`;
+  feedback += `- 状态: ${result.success ? '成功' : '失败'}\n`;
+  
+  if (result.success && result.data) {
+    feedback += `- 数据: ${JSON.stringify(result.data).slice(0, 200)}\n`;
+  }
+  
+  if (!result.success && result.error) {
+    feedback += `- 错误: ${result.error}\n`;
+    feedback += `- 已重试: ${retryCount}/${maxRetries} 次\n`;
+    
+    if (retryCount < maxRetries) {
+      feedback += `\n你可以选择：\n`;
+      feedback += `1. 重试相同操作（输出相同的Tool Call）\n`;
+      feedback += `2. 调整参数后重试（输出修改后的Tool Call）\n`;
+      feedback += `3. 放弃此操作，执行其他操作\n`;
+      feedback += `4. 输出【COMPLETE】结束任务\n`;
+    } else {
+      feedback += `\n已达到最大重试次数，无法继续重试此操作。\n`;
+      feedback += `你可以选择：\n`;
+      feedback += `1. 放弃此操作，执行其他操作\n`;
+      feedback += `2. 输出【COMPLETE】结束任务\n`;
+    }
+  }
+  
+  if (result.success) {
+    feedback += `- 当前时间线: ${clipCount}个片段，总时长${duration.toFixed(1)}s\n`;
+    feedback += `\n请继续执行下一个操作，或回复【COMPLETE】结束。`;
+  }
+
+  return feedback;
+}
+
+// Phase 1: 命令类型到Agent Tool名称的映射
+function mapCommandTypeToToolName(commandType: string): string {
+  const map: Record<string, string> = {
+    create_clip_from_transcript: 'timeline.addClip',
+    create_clips_from_ranges: 'timeline.addClipsFromRanges',
+    trim_clip: 'timeline.trimClip',
+    split_clip: 'timeline.splitClip',
+    move_clip: 'timeline.moveClip',
+    reorder_clips: 'timeline.reorderClips',
+    delete_clip: 'timeline.deleteClips',
+    export_jianying_draft: 'export.jianyingDraft',
+    export_final_video: 'export.video',
+    export_audio_only: 'export.audio',
+    create_export_job: 'export.createJob',
+    remove_silence: 'smart.removeSilence',
+    remove_filler_words: 'smart.removeFillerWords',
+    extract_highlights: 'smart.extractHighlights',
+    compress_to_duration: 'smart.compressDuration',
+    generate_subtitles: 'generate.subtitles',
+    generate_title: 'generate.title',
+    generate_cover_copy: 'generate.coverCopy',
+    ask_clarification: 'ask.clarification',
+  };
+  return map[commandType] || commandType;
+}

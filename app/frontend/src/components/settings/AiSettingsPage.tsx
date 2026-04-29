@@ -3,6 +3,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { useAiCommandStore } from '../../store/aiCommandStore';
 import SettingsPageLayout, { SettingsRow, Toggle } from './SettingsPageLayout';
 import ApiKeyDialog from './ApiKeyDialog';
+import { DEFAULT_RUNTIME_LLM, LLM_PROVIDER_CONFIGS, normalizeRuntimeLlm, syncLlmSettings, type RuntimeLlmSettings } from '../../utils/llmSettings';
 
 const DEFAULT_AI = {
   defaultModel: 'gpt-4o',
@@ -17,16 +18,6 @@ const DEFAULT_AI = {
   confirmationMode: 'smart',
 };
 
-const DEFAULT_LLM = {
-  provider: 'openai',
-  baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
-  timeout: 30000,
-  temperature: 0.3,
-  maxTokens: 2000,
-  supportsJsonMode: true,
-};
-
 export default function AiSettingsPage() {
   const store = useSettingsStore();
   const [ai, setAi] = useState(store.ai);
@@ -35,7 +26,7 @@ export default function AiSettingsPage() {
   const useLLM = useAiCommandStore((s) => s.useLLM);
   const togglePlanner = useAiCommandStore((s) => s.togglePlanner);
 
-  const [llm, setLlm] = useState(DEFAULT_LLM);
+  const [llm, setLlm] = useState<RuntimeLlmSettings>(DEFAULT_RUNTIME_LLM);
   const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
   const [apiKeySaving, setApiKeySaving] = useState(false);
   const [hasStoredKey, setHasStoredKey] = useState(false);
@@ -48,18 +39,9 @@ export default function AiSettingsPage() {
 
   useEffect(() => {
     window.electronAPI?.loadSettings?.().then((s: any) => {
-      if (s?.llm) {
-        setLlm({
-          provider: s.llm.provider ?? DEFAULT_LLM.provider,
-          baseUrl: s.llm.baseUrl ?? DEFAULT_LLM.baseUrl,
-          model: s.llm.model ?? DEFAULT_LLM.model,
-          timeout: s.llm.timeout ?? DEFAULT_LLM.timeout,
-          temperature: s.llm.temperature ?? DEFAULT_LLM.temperature,
-          maxTokens: s.llm.maxTokens ?? DEFAULT_LLM.maxTokens,
-          supportsJsonMode: s.llm.supportsJsonMode ?? DEFAULT_LLM.supportsJsonMode,
-        });
-        setHasStoredKey(Boolean(s.llm.hasApiKey));
-      }
+      const normalized = normalizeRuntimeLlm(s?.llm, s?.integration);
+      setLlm(normalized);
+      setHasStoredKey(Boolean(s?.llm && s.llm.hasApiKey));
     });
   }, []);
 
@@ -82,42 +64,48 @@ export default function AiSettingsPage() {
   };
 
   const handleSave = () => {
-    useSettingsStore.setState({ ai });
+    useSettingsStore.setState((state) => ({
+      ai,
+      integration: {
+        ...state.integration,
+        llmBaseUrl: llm.baseUrl,
+        llmModel: llm.model,
+        llmJsonMode: llm.supportsJsonMode,
+      },
+    }));
     (async () => {
       const api = window.electronAPI;
       if (api) {
+        await store.saveGlobalSettings();
         const existing = (await api.loadSettings()) as any;
-        const llmPayload: any = { ...llm };
-        await api.saveSettings({ ...existing, llm: llmPayload });
+        await api.saveSettings(syncLlmSettings(existing, { ...llm }));
       }
-      store.saveGlobalSettings();
     })();
     setHasChanges(false);
   };
 
   const handleCancel = () => {
     setAi(store.ai);
-    setLlm(DEFAULT_LLM);
     setHasChanges(false);
     window.electronAPI?.loadSettings?.().then((s: any) => {
-      if (s?.llm) {
-        setLlm({
-          provider: s.llm.provider ?? DEFAULT_LLM.provider,
-          baseUrl: s.llm.baseUrl ?? DEFAULT_LLM.baseUrl,
-          model: s.llm.model ?? DEFAULT_LLM.model,
-          timeout: s.llm.timeout ?? DEFAULT_LLM.timeout,
-          temperature: s.llm.temperature ?? DEFAULT_LLM.temperature,
-          maxTokens: s.llm.maxTokens ?? DEFAULT_LLM.maxTokens,
-          supportsJsonMode: s.llm.supportsJsonMode ?? DEFAULT_LLM.supportsJsonMode,
-        });
-        setHasStoredKey(Boolean(s.llm.hasApiKey));
-      }
+      const normalized = normalizeRuntimeLlm(s?.llm, s?.integration);
+      setLlm(normalized);
+      setHasStoredKey(Boolean(s?.llm && s.llm.hasApiKey));
     });
   };
 
   const handleReset = () => {
     setAi(DEFAULT_AI);
-    setLlm(DEFAULT_LLM);
+    const config = LLM_PROVIDER_CONFIGS[llm.provider] ?? LLM_PROVIDER_CONFIGS.openai;
+    setLlm({
+      provider: llm.provider,
+      baseUrl: config.baseUrl,
+      model: config.model,
+      timeout: DEFAULT_RUNTIME_LLM.timeout,
+      temperature: DEFAULT_RUNTIME_LLM.temperature,
+      maxTokens: config.maxTokens ?? DEFAULT_RUNTIME_LLM.maxTokens,
+      supportsJsonMode: config.supportsJsonMode,
+    });
     setHasChanges(true);
   };
 
@@ -126,8 +114,7 @@ export default function AiSettingsPage() {
     const api = window.electronAPI;
     if (!api) return;
     const existing = (await api.loadSettings()) as any;
-    const llmPayload: any = { ...llm };
-    await api.saveSettings({ ...existing, llm: llmPayload });
+    await api.saveSettings(syncLlmSettings(existing, { ...llm }));
 
     const result = await api.testLLMConnection();
     setTestResult({
@@ -140,6 +127,9 @@ export default function AiSettingsPage() {
   return (
     <SettingsPageLayout title="AI 设置" onSave={handleSave} onCancel={handleCancel} onReset={handleReset} hasChanges={hasChanges}>
       <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', margin: '12px 0 8px' }}>AI 功能设置</div>
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>
+        以下为预览偏好：当前主要用于记录你的剪辑倾向，后续版本逐步接入实际 planner；不会直接自动执行粗剪、高光删除或封面生成。
+      </div>
 
       <SettingsRow label="默认模型" status="stored_only">
         <select className="input" value={ai.defaultModel} onChange={(e) => updateAi({ defaultModel: e.target.value })}>
@@ -240,11 +230,27 @@ export default function AiSettingsPage() {
           </SettingsRow>
 
           <SettingsRow label="提供商" status="active">
-            <select className="input" value={llm.provider} onChange={(e) => setLlm((p) => ({ ...p, provider: e.target.value }))}>
+            <select
+              className="input"
+              value={llm.provider}
+              onChange={(e) => {
+                const provider = e.target.value;
+                const config = LLM_PROVIDER_CONFIGS[provider] ?? LLM_PROVIDER_CONFIGS.openai;
+                setLlm((p) => ({
+                  ...p,
+                  provider,
+                  baseUrl: config.baseUrl,
+                  model: config.model,
+                  supportsJsonMode: config.supportsJsonMode,
+                  maxTokens: config.maxTokens ?? p.maxTokens ?? DEFAULT_RUNTIME_LLM.maxTokens,
+                }));
+              }}
+            >
               <option value="openai">OpenAI</option>
               <option value="azure">Azure</option>
               <option value="deepseek">DeepSeek</option>
               <option value="siliconflow">SiliconFlow</option>
+              <option value="minimax">MiniMax</option>
               <option value="local">本地 (Ollama)</option>
             </select>
           </SettingsRow>

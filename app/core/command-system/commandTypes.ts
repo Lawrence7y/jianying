@@ -273,6 +273,7 @@ export interface AiCommandPlan {
   roughCut?: RoughCutPlanMetadata;
   generatedText?: GeneratedTextSuggestions;
   createdAt: string;
+  toolCall?: { tool: string; parameters: Record<string, any> };
 }
 
 // ─── LLM Plan Response ───────────────────────────────────────────

@@ -12,6 +12,17 @@ const QUICK_COMMANDS = [
 const CAPABILITIES = ['素材导入', 'AI 粗剪计划', '添加/删除片段', '导出剪映草稿', '导出 MP4'];
 const LIMITATIONS = ['自动高光', '滤镜转场', '多轨合成'];
 
+// Phase 2: dangerous工具列表
+const DANGEROUS_TOOLS = new Set([
+  'timeline.deleteClips',
+  'export.jianyingDraft',
+  'export.video',
+  'export.audio',
+  'export.createJob',
+  'smart.removeSilence',
+  'smart.removeFillerWords',
+]);
+
 function formatTime(iso: string): string {
   try { return new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); }
   catch { return ''; }
@@ -62,6 +73,102 @@ function PlanSummary({ plan }: { plan: any }) {
   );
 }
 
+// Phase 2: Tool Call卡片组件
+function ToolCallCard({ round }: { round: import('../store/aiCommandStore').AgentRound }) {
+  return (
+    <div style={{
+      margin: '8px 0',
+      padding: '12px',
+      borderRadius: '8px',
+      backgroundColor: round.result.success ? '#f0fdf4' : '#fef2f2',
+      border: `1px solid ${round.result.success ? '#86efac' : '#fca5a5'}`,
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+        <span style={{ fontWeight: 'bold', fontSize: '13px', fontFamily: 'monospace' }}>
+          {round.toolCall.tool}
+        </span>
+        <span style={{
+          padding: '2px 8px',
+          borderRadius: '4px',
+          fontSize: '12px',
+          backgroundColor: round.result.success ? '#dcfce7' : '#fee2e2',
+          color: round.result.success ? '#166534' : '#991b1b',
+        }}>
+          {round.result.success ? '✓ 成功' : '✗ 失败'}
+        </span>
+      </div>
+
+      <div style={{ fontSize: '12px', color: '#666', marginBottom: '4px' }}>
+        <strong>参数:</strong> {JSON.stringify(round.toolCall.parameters).slice(0, 100)}
+      </div>
+
+      {round.result.success && round.result.data && (
+        <div style={{ fontSize: '12px', color: '#666' }}>
+          <strong>结果:</strong> {JSON.stringify(round.result.data).slice(0, 100)}
+        </div>
+      )}
+
+      {!round.result.success && round.result.error && (
+        <div style={{ fontSize: '12px', color: '#dc2626' }}>
+          <strong>错误:</strong> {round.result.error}
+        </div>
+      )}
+
+      {round.isRetry && (
+        <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '4px' }}>
+          重试第 {round.retryCount} 次
+        </div>
+      )}
+
+      <div style={{ fontSize: '11px', color: '#999', marginTop: '4px' }}>
+        第 {round.round} 轮 · {new Date(round.timestamp).toLocaleTimeString()}
+      </div>
+    </div>
+  );
+}
+
+// Phase 2: Agent执行历史面板
+function AgentHistoryPanel({ history }: { history: import('../store/aiCommandStore').AgentRound[] }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (history.length === 0) return null;
+
+  return (
+    <div style={{
+      margin: '8px 0',
+      padding: '12px',
+      borderRadius: '8px',
+      backgroundColor: '#f8fafc',
+      border: '1px solid #e2e8f0',
+    }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          cursor: 'pointer',
+        }}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <span style={{ fontWeight: 'bold', fontSize: '13px' }}>
+          执行历史 ({history.length} 轮)
+        </span>
+        <span style={{ fontSize: '12px', color: '#666' }}>
+          {expanded ? '▼' : '▶'}
+        </span>
+      </div>
+
+      {expanded && (
+        <div style={{ marginTop: '8px' }}>
+          {history.map((round, idx) => (
+            <ToolCallCard key={idx} round={round} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AIChatPanel() {
   const userPrompt = useAiCommandStore((s) => s.userPrompt);
   const setPrompt = useAiCommandStore((s) => s.setPrompt);
@@ -79,6 +186,9 @@ export default function AIChatPanel() {
   const isStreaming = useAiCommandStore((s) => s.isStreaming);
   const abortPlan = useAiCommandStore((s) => s.abortPlan);
   const recentCommands = useAiCommandStore((s) => s.recentCommands);
+  const agentLoopHistory = useAiCommandStore((s) => s.agentLoopHistory);
+  const agentLoopActive = useAiCommandStore((s) => s.agentLoopActive);
+  const agentLoopRound = useAiCommandStore((s) => s.agentLoopRound);
   const toggleExport = useUIStore((s) => s.toggleExport);
 
   const [llmModelLabel, setLlmModelLabel] = useState('gpt-4o');
@@ -199,6 +309,10 @@ export default function AIChatPanel() {
               )}
             </div>
           ))}
+
+          {messages.some((m) => m.role === 'assistant') && agentLoopHistory.length > 0 && (
+            <AgentHistoryPanel history={agentLoopHistory} />
+          )}
 
           {isStreaming && streamingContent && (
             <div style={{

@@ -315,7 +315,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     const api = window.electronAPI;
     if (!api) return;
     const s = get();
+    const existing = await api.loadSettings().catch(() => ({} as Record<string, unknown>));
     const payload = {
+      ...existing,
       provider: s.provider,
       whisperServiceUrl: s.whisperServiceUrl,
       modelSize: s.modelSize,
@@ -336,6 +338,11 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       shortcuts: s.shortcuts,
       integration: s.integration,
     };
+    const existingLlm = (existing as any)?.llm;
+    if (existingLlm) {
+      const { hasApiKey, apiKeyMasked, ...llmPayload } = existingLlm as Record<string, unknown>;
+      (payload as any).llm = llmPayload;
+    }
     await api.saveSettings(payload);
   },
 }));

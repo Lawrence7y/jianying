@@ -85,6 +85,10 @@ const plannerContext = {
   activeMediaId: 'media_a',
   selectedSegments: [],
   crossMediaCount: 0,
+  media: [
+    { id: 'media_a', name: 'dance_a.mp4', type: 'video', duration: 8 },
+    { id: 'media_b', name: 'dance_b.mp4', type: 'video', duration: 6 },
+  ],
 };
 
 const keywordPlan = parseUserPrompt('根据关键词"价格"生成粗剪', plannerContext);
@@ -109,12 +113,38 @@ assert.equal(fillerPlan.commands[0].payload.appendToTimeline, false);
 assert.deepEqual(fillerPlan.commands[0].payload.transcriptSegmentIds, ['seg_a_filler']);
 assert.match(fillerPlan.warnings.join('\n'), /候选/);
 
+const batchTranscribePlan = parseUserPrompt('批量转写', plannerContext);
+assert.equal(batchTranscribePlan.status, 'needs_clarification');
+assert.match(
+  batchTranscribePlan.clarificationMessage ?? '',
+  /文本区|批量转写按钮|暂不支持直接发起/i,
+  'batch transcribe command should guide the user instead of emitting a broken execution plan',
+);
+
 const textPlan = parseUserPrompt('生成标题和摘要', plannerContext);
 assert.equal(textPlan.status, 'ready');
 assert.equal(textPlan.commands.length, 0);
 assert.equal(textPlan.requiresConfirmation, false);
 assert.ok(textPlan.generatedText?.titles.length >= 1);
 assert.ok(textPlan.generatedText?.summary.length >= 8);
+
+const douyinDancePrompt = '\u5E2E\u6211\u628A\u8FD9\u51E0\u4E2A\u7D20\u6750\u526A\u8F91\u4E3A\u6296\u97F3\u98CE\u683C\u7684\u821E\u8E48\u89C6\u9891';
+const douyinDancePlan = parseUserPrompt(douyinDancePrompt, plannerContext);
+assert.equal(douyinDancePlan.status, 'ready');
+assert.equal(douyinDancePlan.commands.length, 1);
+assert.equal(douyinDancePlan.commands[0].type, 'create_clips_from_ranges');
+assert.equal(douyinDancePlan.commands[0].payload.appendToTimeline, true);
+assert.equal(douyinDancePlan.commands[0].payload.targetTrackId, 'track_video_main');
+assert.deepEqual(
+  douyinDancePlan.commands[0].payload.ranges.map((range) => range.mediaId),
+  ['media_a', 'media_b'],
+  'douyin-style media assembly should stage each imported video asset',
+);
+assert.match(
+  douyinDancePlan.warnings.join('\n'),
+  /BGM/i,
+  'style assembly fallback should disclose that beat sync and transitions still need manual polish',
+);
 
 const commandContext = {
   projectId: 'proj_ai_phase4',

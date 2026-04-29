@@ -1,0 +1,296 @@
+{
+  "schemaVersion": "1.1.0",
+  "appVersion": "1.0.0-preview.1",
+  "project": {
+    "id": "proj_mojrtdfv",
+    "name": "新项目",
+    "rootPath": "D:\\360Downloads\\jianying",
+    "projectFilePath": "D:\\360Downloads\\jianying/project.aiedit.json",
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "defaultLanguage": "zh-CN",
+    "createdAt": "2026-04-29T08:06:03.597Z",
+    "updatedAt": "2026-04-29T08:06:03.597Z"
+  },
+  "settingsSnapshot": {
+    "general": {
+      "autoSave": true,
+      "cachePath": "D:\\360Downloads\\jianying/cache",
+      "processFilesEnabled": true,
+      "processFilesPathMode": "follow_project_cache",
+      "processFilesPath": "D:\\360Downloads\\jianying/cache/process-files"
+    },
+    "ai": {
+      "providerId": "openai",
+      "modelName": "gpt-4o-mini",
+      "baseUrl": "https://api.openai.com/v1",
+      "useLocalModel": false
+    },
+    "transcription": {
+      "languageMode": "auto",
+      "wordTimestamp": true,
+      "sentenceTimestamp": true,
+      "model": "通用模型"
+    },
+    "export": {
+      "defaultFormat": "mp4",
+      "defaultResolution": "1080p",
+      "outputPath": "D:\\360Downloads\\jianying/exports",
+      "attachJianyingDraft": true,
+      "attachCliSkillPackage": true
+    }
+  },
+  "media": [
+    {
+      "id": "media_mojrtiji_u0xi",
+      "type": "video",
+      "name": "3b152acb-b23a-474a-8476-82957136c8b1_original.mp4",
+      "path": "D:\\小米云盘\\泡菜鱼味饼\\3b152acb-b23a-474a-8476-82957136c8b1_original.mp4",
+      "originalPath": "D:\\小米云盘\\泡菜鱼味饼\\3b152acb-b23a-474a-8476-82957136c8b1_original.mp4",
+      "fingerprint": "D:\\小米云盘\\泡菜鱼味饼\\3b152acb-b23a-474a-8476-82957136c8b1_original.mp4_2250805",
+      "duration": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "sampleRate": null,
+      "channels": null,
+      "format": "mp4",
+      "codec": null,
+      "sizeBytes": 2250805,
+      "importedAt": "2026-04-29T08:06:10.206Z"
+    },
+    {
+      "id": "media_mojrtikl_ghp9",
+      "type": "video",
+      "name": "3cc4d03b-4083-41bb-abde-fdabc1f31ab7_original.mp4",
+      "path": "D:\\小米云盘\\泡菜鱼味饼\\3cc4d03b-4083-41bb-abde-fdabc1f31ab7_original.mp4",
+      "originalPath": "D:\\小米云盘\\泡菜鱼味饼\\3cc4d03b-4083-41bb-abde-fdabc1f31ab7_original.mp4",
+      "fingerprint": "D:\\小米云盘\\泡菜鱼味饼\\3cc4d03b-4083-41bb-abde-fdabc1f31ab7_original.mp4_810357",
+      "duration": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "sampleRate": null,
+      "channels": null,
+      "format": "mp4",
+      "codec": null,
+      "sizeBytes": 810357,
+      "importedAt": "2026-04-29T08:06:10.245Z"
+    },
+    {
+      "id": "media_mojrtilo_ad7q",
+      "type": "video",
+      "name": "3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original (1).mp4",
+      "path": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original (1).mp4",
+      "originalPath": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original (1).mp4",
+      "fingerprint": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original (1).mp4_1232065",
+      "duration": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "sampleRate": null,
+      "channels": null,
+      "format": "mp4",
+      "codec": null,
+      "sizeBytes": 1232065,
+      "importedAt": "2026-04-29T08:06:10.284Z"
+    },
+    {
+      "id": "media_mojrtinb_omuw",
+      "type": "video",
+      "name": "3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original.mp4",
+      "path": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original.mp4",
+      "originalPath": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original.mp4",
+      "fingerprint": "D:\\小米云盘\\泡菜鱼味饼\\3e6b7db7-057e-4cab-ab69-92a9dc7932e3_original.mp4_1232065",
+      "duration": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "sampleRate": null,
+      "channels": null,
+      "format": "mp4",
+      "codec": null,
+      "sizeBytes": 1232065,
+      "importedAt": "2026-04-29T08:06:10.343Z"
+    },
+    {
+      "id": "media_mojrtip0_n32w",
+      "type": "video",
+      "name": "4cfff872-6ea2-460f-880f-2432c75c0e21_original.mp4",
+      "path": "D:\\小米云盘\\泡菜鱼味饼\\4cfff872-6ea2-460f-880f-2432c75c0e21_original.mp4",
+      "originalPath": "D:\\小米云盘\\泡菜鱼味饼\\4cfff872-6ea2-460f-880f-2432c75c0e21_original.mp4",
+      "fingerprint": "D:\\小米云盘\\泡菜鱼味饼\\4cfff872-6ea2-460f-880f-2432c75c0e21_original.mp4_597023",
+      "duration": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "sampleRate": null,
+      "channels": null,
+      "format": "mp4",
+      "codec": null,
+      "sizeBytes": 597023,
+      "importedAt": "2026-04-29T08:06:10.404Z"
+    }
+  ],
+  "transcripts": [],
+  "timeline": {
+    "id": "timeline_proj_mojrtdfv",
+    "name": "主时间线",
+    "version": 11,
+    "fps": 30,
+    "width": 1080,
+    "height": 1920,
+    "duration": 50,
+    "tracks": [
+      {
+        "id": "track_video_main",
+        "type": "video",
+        "name": "视频轨道",
+        "order": 1,
+        "locked": false,
+        "muted": false,
+        "visible": true,
+        "height": 60,
+        "clips": [
+          {
+            "id": "clip_001",
+            "trackId": "track_video_main",
+            "timelineIn": 0,
+            "type": "video",
+            "mediaId": "media_mojrtiji_u0xi",
+            "sourceIn": 0,
+            "sourceOut": 10,
+            "speed": 1,
+            "timelineOut": 10
+          },
+          {
+            "id": "clip_002",
+            "trackId": "track_video_main",
+            "timelineIn": 10,
+            "type": "video",
+            "mediaId": "media_mojrtikl_ghp9",
+            "sourceIn": 0,
+            "sourceOut": 10,
+            "speed": 1,
+            "timelineOut": 20
+          },
+          {
+            "id": "clip_003",
+            "trackId": "track_video_main",
+            "timelineIn": 20,
+            "type": "video",
+            "mediaId": "media_mojrtilo_ad7q",
+            "sourceIn": 0,
+            "sourceOut": 10,
+            "speed": 1,
+            "timelineOut": 30
+          },
+          {
+            "id": "clip_004",
+            "trackId": "track_video_main",
+            "timelineIn": 30,
+            "type": "video",
+            "mediaId": "media_mojrtinb_omuw",
+            "sourceIn": 0,
+            "sourceOut": 10,
+            "speed": 1,
+            "timelineOut": 40
+          },
+          {
+            "id": "clip_005",
+            "trackId": "track_video_main",
+            "timelineIn": 40,
+            "type": "video",
+            "mediaId": "media_mojrtip0_n32w",
+            "sourceIn": 0,
+            "sourceOut": 10,
+            "speed": 1,
+            "timelineOut": 50
+          }
+        ]
+      },
+      {
+        "id": "track_audio_main",
+        "type": "audio",
+        "name": "音频轨道",
+        "order": 2,
+        "locked": false,
+        "muted": false,
+        "visible": true,
+        "height": 48,
+        "clips": []
+      },
+      {
+        "id": "track_subtitle_main",
+        "type": "subtitle",
+        "name": "字幕轨道",
+        "order": 3,
+        "locked": false,
+        "muted": false,
+        "visible": true,
+        "height": 40,
+        "clips": []
+      },
+      {
+        "id": "track_bgm",
+        "type": "bgm",
+        "name": "BGM 轨道",
+        "order": 4,
+        "locked": false,
+        "muted": false,
+        "visible": true,
+        "height": 48,
+        "clips": []
+      }
+    ],
+    "markers": [],
+    "playhead": 0,
+    "selection": {
+      "clipIds": [],
+      "trackIds": []
+    },
+    "createdAt": "2026-04-29T08:06:03.597Z",
+    "updatedAt": "2026-04-29T08:06:32.158Z"
+  },
+  "ai": {
+    "conversations": [],
+    "commandHistory": [],
+    "analysisResults": []
+  },
+  "exports": [],
+  "tasks": [
+    {
+      "id": "task_mojrteaq_haxq",
+      "type": "import_media",
+      "status": "success",
+      "progress": 100,
+      "message": "导入 5 个素材",
+      "source": "real",
+      "retryable": false,
+      "runId": "run_mojrtear_uj6v",
+      "logs": [],
+      "cancelable": false,
+      "createdAt": "2026-04-29T08:06:04.706Z",
+      "updatedAt": "2026-04-29T08:06:10.417Z"
+    }
+  ],
+  "cache": {
+    "rootPath": "D:\\360Downloads\\jianying/cache",
+    "thumbnailsPath": "D:\\360Downloads\\jianying/cache/thumbnails",
+    "waveformPath": "D:\\360Downloads\\jianying/cache/waveform",
+    "proxyPath": "D:\\360Downloads\\jianying/cache/proxy",
+    "transcriptPath": "D:\\360Downloads\\jianying/cache/transcript",
+    "aiResultsPath": "D:\\360Downloads\\jianying/cache/ai-results",
+    "processFilesPath": "D:\\360Downloads\\jianying/cache/process-files",
+    "maxSizeGB": 20,
+    "cleanupPolicy": "keep_7_days_after_export",
+    "files": []
+  },
+  "integrations": {
+    "dependencyChecks": [],
+    "detectedVersions": {}
+  },
+  "createdAt": "2026-04-29T08:06:03.597Z",
+  "updatedAt": "2026-04-29T08:14:00.310Z"
+}

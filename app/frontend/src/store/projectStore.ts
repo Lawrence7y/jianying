@@ -23,6 +23,7 @@ interface ProjectState {
   clearDirty: () => void;
 
   addMedia: (asset: MediaAsset) => void;
+  removeMedia: (mediaId: string) => void;
   addTranscript: (transcript: TranscriptDocument) => void;
   applyPatch: (patch: TimelinePatch) => void;
   undoAction: () => void;
@@ -217,6 +218,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => {
       if (!s.projectFile) return { isDirty: true };
       return { projectFile: { ...s.projectFile, media: [...s.projectFile.media, asset] }, isDirty: true };
+    });
+  },
+  removeMedia: (mediaId: string) => {
+    set((s) => {
+      if (!s.projectFile) return { isDirty: true };
+      // 同时从时间线中移除使用该素材的clips
+      const tl = s.undoRedo?.currentTimeline ?? s.projectFile.timeline;
+      const newTracks = tl.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.filter((clip) => (clip as any).mediaId !== mediaId),
+      }));
+      const newTimeline = { ...tl, tracks: newTracks, updatedAt: new Date().toISOString() };
+      const newUndoRedo = s.undoRedo ? { ...s.undoRedo, currentTimeline: newTimeline } : s.undoRedo;
+      return {
+        projectFile: {
+          ...s.projectFile,
+          media: s.projectFile.media.filter((m) => m.id !== mediaId),
+          transcripts: s.projectFile.transcripts.filter((t) => t.mediaId !== mediaId),
+          timeline: newTimeline,
+        },
+        undoRedo: newUndoRedo,
+        isDirty: true,
+      };
     });
   },
   addTranscript: (transcript: TranscriptDocument) => {

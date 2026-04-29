@@ -42,6 +42,8 @@ const GROUPS = [
   },
 ];
 
+const IMPLEMENTED_SHORTCUTS = new Set(['split', 'delete', 'export', 'settings', 'undo', 'redo']);
+
 export default function ShortcutSettingsPage() {
   const store = useSettingsStore();
   const [shortcuts, setShortcuts] = useState(store.shortcuts.shortcuts);
@@ -74,6 +76,9 @@ export default function ShortcutSettingsPage() {
 
   return (
     <SettingsPageLayout title="快捷键设置" onSave={handleSave} onCancel={handleCancel} onReset={handleReset} hasChanges={hasChanges}>
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>
+        当前仅有部分快捷键已接入真实行为。标记为“未接入”的项目暂时只展示规划，不会随这里的修改立即生效。
+      </div>
       {GROUPS.map((group) => (
         <div key={group.name} style={{ marginBottom: 16 }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary)', margin: '12px 0 8px' }}>{group.name}</div>
@@ -85,18 +90,36 @@ export default function ShortcutSettingsPage() {
               <span></span>
             </div>
             {group.items.map((item) => (
-              <div key={item.key} className="shortcut-table-row">
-                <span>{item.label}</span>
-                <span className="shortcut-default">{item.default}</span>
-                <input
-                  className="input"
-                  type="text"
-                  value={shortcuts[item.key] || ''}
-                  onChange={(e) => updateShortcut(item.key, e.target.value)}
-                  placeholder={item.default}
-                />
-                <span className="settings-row-status active" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, fontWeight: 500, background: '#dcfce7', color: '#16a34a' }}>已绑定</span>
-              </div>
+              (() => {
+                const implemented = IMPLEMENTED_SHORTCUTS.has(item.key);
+                return (
+                  <div key={item.key} className="shortcut-table-row">
+                    <span>{item.label}</span>
+                    <span className="shortcut-default">{item.default}</span>
+                    <input
+                      className="input"
+                      type="text"
+                      value={shortcuts[item.key] || ''}
+                      onChange={(e) => updateShortcut(item.key, e.target.value)}
+                      placeholder={item.default}
+                      disabled={!implemented}
+                    />
+                    <span
+                      className={`settings-row-status ${implemented ? 'active' : 'placeholder'}`}
+                      style={{
+                        fontSize: 11,
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                        fontWeight: 500,
+                        background: implemented ? '#dcfce7' : '#f3f4f6',
+                        color: implemented ? '#16a34a' : '#6b7280',
+                      }}
+                    >
+                      {implemented ? '已接入' : '未接入'}
+                    </span>
+                  </div>
+                );
+              })()
             ))}
           </div>
         </div>

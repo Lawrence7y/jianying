@@ -9,7 +9,7 @@ let backendProcess: ChildProcess | null = null;
 export function startBackend(pythonPath?: string): { status: string; pid?: number; message: string } {
   const candidates: string[] = [];
 
-  const devPath = path.join(__dirname, '..', '..', '..', 'backend', 'main.py');
+  const devPath = path.join(__dirname, '..', '..', 'backend', 'main.py');
   candidates.push(devPath);
 
   const portablePath = path.join(path.dirname(process.execPath), 'backend', 'main.py');

@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import ApiKeyDialog from './settings/ApiKeyDialog';
+import { normalizeRuntimeLlm, syncLlmSettings } from '../utils/llmSettings';
 
 type WizardStep = 'welcome' | 'cache' | 'ffmpeg' | 'backend' | 'jianying' | 'llm' | 'complete';
 
@@ -55,6 +57,8 @@ export default function FirstLaunchWizard() {
   const [llmBaseUrl, setLlmBaseUrl] = useState('');
   const [llmModel, setLlmModel] = useState('gpt-4o');
   const [apiKeyStatus, setApiKeyStatus] = useState({ hasApiKey: false, apiKeyMasked: '' });
+  const [apiKeyDialogOpen, setApiKeyDialogOpen] = useState(false);
+  const [apiKeySaving, setApiKeySaving] = useState(false);
   const [testingLlm, setTestingLlm] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
 
@@ -127,27 +131,40 @@ export default function FirstLaunchWizard() {
           const status = await api.getApiKeyStatus();
           setApiKeyStatus(status);
           const settings = await api.loadSettings();
-          const integration = settings?.integration as any;
-          if (integration?.llmBaseUrl) setLlmBaseUrl(integration.llmBaseUrl);
-          if (integration?.llmModel) setLlmModel(integration.llmModel);
+          const runtimeLlm = normalizeRuntimeLlm((settings as any)?.llm, (settings as any)?.integration);
+          setLlmBaseUrl(runtimeLlm.baseUrl);
+          setLlmModel(runtimeLlm.model);
         })();
         break;
     }
   }, [visible, step]);
 
+  const persistWizardLlmSettings = async () => {
+    const api = window.electronAPI;
+    if (!api?.loadSettings || !api.saveSettings) return;
+    const existing = await api.loadSettings().catch(() => ({}));
+    await api.saveSettings(syncLlmSettings(existing, {
+      baseUrl: llmBaseUrl || undefined,
+      model: llmModel || undefined,
+    }));
+  };
+
   const handleFinish = async () => {
     const api = window.electronAPI;
     if (api?.saveSettings) {
       const existing = await api.loadSettings().catch(() => ({}));
+      const synced = syncLlmSettings(existing, {
+        baseUrl: llmBaseUrl || undefined,
+        model: llmModel || undefined,
+      });
       await api.saveSettings({
         ...existing,
+        ...synced,
         firstLaunchDone: true,
         firstLaunchVersion: '1.0.0-preview.1',
         cachePath: cacheDir || (existing as any)?.cachePath,
         integration: {
-          ...(existing as any)?.integration,
-          llmBaseUrl: llmBaseUrl || (existing as any)?.integration?.llmBaseUrl,
-          llmModel: llmModel || (existing as any)?.integration?.llmModel,
+          ...(synced as any)?.integration,
         },
       });
     }
@@ -161,14 +178,17 @@ export default function FirstLaunchWizard() {
     if (dir) setCacheDir(dir);
   };
 
-  const handleSaveApiKey = async () => {
+  const handleSaveApiKey = async (key: string) => {
     const api = window.electronAPI;
     if (!api) return;
-    const key = prompt('请输入 API Key:');
-    if (key) {
+    setApiKeySaving(true);
+    try {
       await api.saveApiKey(key);
       const status = await api.getApiKeyStatus();
       setApiKeyStatus(status);
+      setApiKeyDialogOpen(false);
+    } finally {
+      setApiKeySaving(false);
     }
   };
 
@@ -178,6 +198,7 @@ export default function FirstLaunchWizard() {
     setTestingLlm(true);
     setTestResult(null);
     try {
+      await persistWizardLlmSettings();
       const result = await api.testLLMConnection();
       setTestResult((result?.success || result?.ok) ? '✅ 连接成功' : `❌ ${result?.error || '连接失败'}`);
     } catch {
@@ -363,7 +384,7 @@ export default function FirstLaunchWizard() {
                 <div style={{ fontSize: 12, color: '#666', marginBottom: 4 }}>API Key</div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <input className="input" style={{ flex: 1 }} value={apiKeyStatus.hasApiKey ? apiKeyStatus.apiKeyMasked : '未设置'} readOnly />
-                  <button className="btn" onClick={handleSaveApiKey}>{apiKeyStatus.hasApiKey ? '更新' : '设置'}</button>
+                  <button className="btn" onClick={() => setApiKeyDialogOpen(true)}>{apiKeyStatus.hasApiKey ? '更新' : '设置'}</button>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -375,25 +396,11 @@ export default function FirstLaunchWizard() {
             </div>
             <div className="modal-footer" style={{ padding: '16px 0 0 0', borderTop: 'none' }}>
               <button className="btn" onClick={async () => {
-                const api = window.electronAPI;
-                if (api?.saveSettings) {
-                  const existing = await api.loadSettings().catch(() => ({}));
-                  await api.saveSettings({
-                    ...existing,
-                    integration: { ...(existing as any)?.integration, llmBaseUrl, llmModel },
-                  });
-                }
+                await persistWizardLlmSettings();
                 setStep('complete');
               }}>跳过使用规则模式</button>
               <button className="btn btn-primary" onClick={async () => {
-                const api = window.electronAPI;
-                if (api?.saveSettings) {
-                  const existing = await api.loadSettings().catch(() => ({}));
-                  await api.saveSettings({
-                    ...existing,
-                    integration: { ...(existing as any)?.integration, llmBaseUrl, llmModel },
-                  });
-                }
+                await persistWizardLlmSettings();
                 setStep('complete');
               }}>保存并继续</button>
             </div>
@@ -450,6 +457,14 @@ export default function FirstLaunchWizard() {
           {renderBody()}
         </div>
       </div>
+      <ApiKeyDialog
+        open={apiKeyDialogOpen}
+        title="设置 LLM API Key"
+        maskedKey={apiKeyStatus.hasApiKey ? apiKeyStatus.apiKeyMasked : '未设置'}
+        saving={apiKeySaving}
+        onCancel={() => setApiKeyDialogOpen(false)}
+        onSave={handleSaveApiKey}
+      />
     </div>
   );
 }

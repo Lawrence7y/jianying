@@ -4,6 +4,7 @@ import SettingsPageLayout, { SettingsRow, Toggle } from './SettingsPageLayout';
 import DependencyPanel from '../DependencyPanel';
 import type { DependencyCheckResult } from '@core/project-model';
 import ApiKeyDialog from './ApiKeyDialog';
+import { normalizeRuntimeLlm, syncLlmSettings } from '../../utils/llmSettings';
 
 interface IntegrationFormState {
   ffmpegPath: string;
@@ -76,6 +77,17 @@ export default function IntegrationSettingsPage() {
     if (api?.getApiKeyStatus) {
       api.getApiKeyStatus().then(setApiKeyStatus);
     }
+    if (api?.loadSettings) {
+      api.loadSettings().then((settings: any) => {
+        const runtimeLlm = normalizeRuntimeLlm(settings?.llm, settings?.integration);
+        setIntegration((prev) => ({
+          ...prev,
+          llmBaseUrl: runtimeLlm.baseUrl,
+          llmModel: runtimeLlm.model,
+          llmJsonMode: runtimeLlm.supportsJsonMode,
+        }));
+      });
+    }
     // Detect jianying version
     (async () => {
       const api = window.electronAPI;
@@ -102,7 +114,7 @@ export default function IntegrationSettingsPage() {
     setHasChanges(true);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const { cachePath, defaultExportPath, ...rest } = integration;
     useSettingsStore.setState({
       integration: rest,
@@ -110,7 +122,16 @@ export default function IntegrationSettingsPage() {
       defaultExportPath,
       pythonPath: integration.pythonEnvPath || store.pythonPath,
     });
-    store.saveGlobalSettings();
+    await store.saveGlobalSettings();
+    const api = window.electronAPI;
+    if (api?.loadSettings && api.saveSettings) {
+      const existing = await api.loadSettings().catch(() => ({}));
+      await api.saveSettings(syncLlmSettings(existing, {
+        baseUrl: integration.llmBaseUrl,
+        model: integration.llmModel,
+        supportsJsonMode: integration.llmJsonMode,
+      }));
+    }
     setHasChanges(false);
   };
 
@@ -187,6 +208,14 @@ export default function IntegrationSettingsPage() {
     const api = window.electronAPI;
     if (!api) return;
     try {
+      if (api.loadSettings && api.saveSettings) {
+        const existing = await api.loadSettings().catch(() => ({}));
+        await api.saveSettings(syncLlmSettings(existing, {
+          baseUrl: integration.llmBaseUrl,
+          model: integration.llmModel,
+          supportsJsonMode: integration.llmJsonMode,
+        }));
+      }
       const result = await api.testLLMConnection();
       setLlmTestResult((result?.success || result?.ok) ? '连接成功' : `连接失败${result?.error ? `: ${result.error}` : ''}`);
     } catch {
@@ -260,7 +289,7 @@ export default function IntegrationSettingsPage() {
           } else {
             await handleExportDiagnostic();
           }
-        }}>打开日志目录</button>
+        }}>{exportResult ? '打开诊断包' : '导出并打开诊断包'}</button>
         <button className="btn" onClick={handleExportDiagnostic}>导出诊断包</button>
         <button className="btn" onClick={copyFixSuggestions}>复制修复建议</button>
       </div>

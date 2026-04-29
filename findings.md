@@ -92,3 +92,41 @@
 - P1: Phase 3 audio track/BGM export is only compiled into `plan.audioSegments`; backend MP4/MOV export in `ffmpeg_service.py` iterates only `plan.segments` and never reads `audioSegments`, so added audio/BGM tracks are not actually mixed into MP4 output.
 - P2: AI settings status uses `s.llm.apiKey` after `settings:load` intentionally masks that value to an empty string. This preserves security but makes the AI settings page show "未设置" even when an API key exists.
 - P2: `addClipsFromSegments(order: 'time')` sorts within each media group but preserves media group insertion order, so "按时序" is not a true global chronological order across materials.
+
+## 2026-04-28 Current Review Findings
+- Existing review artifacts indicate the product target is AIEdit `v1.0.0-preview.1`, an Electron-based AI editing workbench with FFmpeg export and Jianying draft export.
+- This session is review-only. Prior QA notes are useful leads, but final conclusions should separate historically reported issues from issues re-confirmed in current source or runtime checks.
+- Planning files already exist in repo root, so this session continues the existing file-based review trail instead of creating a new one.
+- Current verification status: `verify:timeline-phase1`, `verify:timeline-operations`, `verify:timeline-edit-math`, `verify:subtitles-phase2`, `verify:audio-phase3`, `verify:ai-phase4`, `verify:preview-sequential-playback`, `build:renderer`, and `build:electron` all pass; `verify:preview-ux-phase5` fails because `ExportCenter.tsx` does not include the expected failed-export recovery copy/actions.
+- `ExportCenter` still exposes a "批量导出" target, but the footer hides the primary start button when `exportTarget === 'batch'`, making the feature effectively unreachable from the UI.
+- `FirstLaunchWizard` still uses `prompt()` for API key collection, while settings pages already use `ApiKeyDialog`; this is a live UX inconsistency and weaker-than-current interaction path.
+- AI settings such as `autoRoughCut`, `highlightSensitivity`, `summaryLength`, `fillerRemoval`, and related toggles are referenced in the settings page and settings store, but current code search did not find them driving planner/executor behavior elsewhere.
+- Integration settings fields for proxy/network config exist in the settings UI and store, but current code search only shows them in storage and dependency-check plumbing, not in the real LLM/export request paths.
+- LLM configuration currently has split sources of truth: `AiSettingsPage` saves top-level `settings.llm`, while `IntegrationSettingsPage`, `FirstLaunchWizard`, and `AIChatPanel` still read/write/display `integration.llmBaseUrl` / `integration.llmModel`. Electron main request handlers use top-level `settings.llm`, so the wizard/integration-side values can mislead users without affecting real LLM calls.
+- Repair outcome: added a shared `llmSettings` helper so wizard, integration settings, AI settings, and runtime `settings.llm` stay synchronized instead of drifting across multiple storage paths.
+- Repair outcome: replaced the wizard `prompt()` API-key flow with the existing modal dialog pattern and aligned LLM settings before test/save/finish actions.
+- Repair outcome: restored batch export reachability by keeping the primary export action visible and expanded failed-export recovery with copy-error, export-diagnostics, and go-to-settings actions.
+- Repair outcome: changed AI "batch transcribe" from a broken executable plan into a clarification response that directs the user to the real batch-transcribe entry point.
+- Repair outcome: marked shortcut rows by real implementation coverage and clarified that several AI preference toggles are preview-only stored preferences today.
+- Repair verification: `verify:preview-ux-phase5`, `verify:ai-phase4`, `build:renderer`, and `build:electron` all pass in this repair session.
+- Additional runtime finding: after enabling backend startup in dev mode, the backend still failed because `backendStarter.ts` pointed to `D:\360Downloads\jianying\backend\main.py`; the real dev path in this checkout is `D:\360Downloads\jianying\app\backend\main.py`.
+- Additional repair outcome: dev-mode Electron now resolves the saved Python path before startup, starts the backend in both packaged and dev runs, and the backend starter now points to `app/backend/main.py`.
+- Additional runtime verification: after restart, `http://127.0.0.1:8910/health` returned `{\"status\":\"ok\",\"version\":\"0.3.1\"}` and the Electron window launched successfully.
+- LLM-mode media visibility is limited to text context assembled in the renderer: imported media contributes `id/name/type/duration`, transcript context contributes counts plus only the first few transcript snippets, and timeline contributes clip counts/duration.
+- The LLM request body itself only sends `systemPrompt` and a text `userPrompt` string to `/chat/completions`; no raw video, no keyframes, no audio bytes, and no local file paths are uploaded to the model in the current code path.
+- Product/implementation decision finding: current text-only context is not enough to guarantee strong handling of colloquial, visual-heavy prompts such as dance style, shot rhythm, pose, costume, or scene mood.
+- Provider constraint finding: official OpenAI Chat Completions docs support text plus image inputs, but official MiniMax OpenAI-compatible chat docs state that image/audio inputs are not currently supported on that endpoint. Any "AI sees uploaded video" feature therefore needs either a vision-capable provider path or a separate frame-understanding stage before the text planner.
+- Shortcut settings overstate coverage: the settings page lists many commands as "已绑定", but `AppShell.tsx` only handles a subset (`split`, `delete`, `export`, `settings`, `undo`, `redo`, plus hardcoded space/arrow behavior).
+- AI rule planner's "批量转写" path currently emits a `create_clip_from_transcript` command with empty `transcriptSegmentIds`, which the executor rejects as "无选中文本片段"; this makes that AI instruction path non-functional.
+- Design decision: the approved direction is a multi-provider visual-input architecture with a separate visual summarizer layer, OpenAI vision as the first provider implementation, and the existing text planner retained as the downstream safe command planner.
+- Design boundary: V1 should sample keyframes locally, generate structured visual summaries, inject them into `PlannerContext.visualSummaries`, cache by media fingerprint/provider/model, and fall back to the current text-only path whenever visual summarization is unavailable or fails.
+
+## 2026-04-29 OpenSpec Install Findings
+- Official README quick start requires Node.js `20.19.0+`, then installs with `npm install -g @fission-ai/openspec@latest`.
+- `docs/supported-tools.md` confirms Codex is supported. `openspec init --tools codex` installs project skills under `.codex/skills/openspec-*` and global prompt files under `$CODEX_HOME/prompts` or `~/.codex/prompts`.
+- Local environment already has Node `v24.14.1`, npm `11.11.0`, and `@fission-ai/openspec@1.3.1`; `npm view @fission-ai/openspec version` also returns `1.3.1`, so the global package is already current.
+- This repo already contains an `openspec/` directory with `changes/`, `changes/archive/`, and `specs/`, but it does not currently have a project `.codex/` directory and the global Codex prompts directory does not yet exist.
+- Installation goal for this session is therefore not a fresh npm install, but completing the missing Codex integration for the current repo.
+- Running `openspec init --tools codex --profile core` completed successfully and generated 4 project skills plus 4 global Codex prompt files.
+- Verified generated files exist at `.codex/skills/openspec-{propose,explore,apply-change,archive-change}/SKILL.md` and `C:\Users\26707\.codex\prompts\opsx-{propose,explore,apply,archive}.md`.
+- `openspec config list` still reports global profile `custom` with the same four workflows (`propose`, `explore`, `apply`, `archive`). The init command succeeded with that effective workflow set; no further config change was required for installation.

@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTaskStore } from '../store/taskStore';
 import { useProjectStore } from '../store/projectStore';
 import { useUIStore } from '../store/uiStore';
-import type { MediaAsset } from '@core/project-model';
-import { getMediaInfo, getThumbnail, type BackendMediaInfo } from '../services/backendClient';
+import type { MediaAsset, TranscriptDocument } from '@core/project-model';
+import { getMediaInfo, getThumbnail, transcribeAudio, type BackendMediaInfo } from '../services/backendClient';
+import { useSettingsStore } from '../store/settingsStore';
 
 
 export default function MediaPanel() {
@@ -131,6 +132,58 @@ export default function MediaPanel() {
       }
       await useProjectStore.getState().saveProject();
       markSuccess(task.id, `导入 ${imported} 个素材` + (skipped > 0 ? ` (${skipped} 个元数据读取失败，已跳过)` : ''));
+
+      // ─── 自动转写视频素材 ──────────────────────────────────────────
+      const videoAssets = useProjectStore.getState().projectFile?.media.filter(
+        (m) => m.type === 'video' && !useProjectStore.getState().projectFile?.transcripts.some((t) => t.mediaId === m.id)
+      ) ?? [];
+      if (videoAssets.length > 0) {
+        const settings = useSettingsStore.getState();
+        // 后台异步转写，不阻塞UI
+        (async () => {
+          for (const asset of videoAssets) {
+            try {
+              const result = await transcribeAudio(asset.path, {
+                provider: settings.provider || 'mock',
+                pythonPath: settings.pythonPath,
+                modelSize: settings.modelSize,
+                whisperServiceUrl: settings.whisperServiceUrl,
+                sourceDuration: asset.duration,
+                sourcePath: asset.path,
+              });
+
+              const isMock = result.source === 'mock';
+              const doc: TranscriptDocument = {
+                id: `transcript_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
+                mediaId: asset.id,
+                language: 'zh',
+                model: isMock ? 'mock' : 'whisper',
+                status: 'done',
+                segments: result.segments.map((seg) => ({
+                  id: seg.id,
+                  start: seg.start,
+                  end: seg.end,
+                  text: seg.text,
+                  words: seg.words?.map((w) => ({
+                    id: w.id,
+                    start: w.start,
+                    end: w.end,
+                    text: w.text,
+                    confidence: w.confidence,
+                  })),
+                })),
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              };
+
+              useProjectStore.getState().addTranscript(doc);
+              await useProjectStore.getState().saveProject();
+            } catch (err: any) {
+              console.warn(`自动转写失败: ${asset.name}`, err.message);
+            }
+          }
+        })();
+      }
     } catch (e: any) {
       markFailed(task.id, e.message || '导入失败');
     }
