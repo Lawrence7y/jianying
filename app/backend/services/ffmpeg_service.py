@@ -1,9 +1,10 @@
+import re
 import subprocess
 import os
 import tempfile
 import uuid
 import json
-from typing import Optional
+from typing import Optional, List, Dict
 
 
 class ExportJob:
@@ -253,3 +254,34 @@ def run_export(job_id: str, plan: dict):
     except Exception as e:
         job.status = "failed"
         job.error = str(e)
+
+
+def detect_silence(file_path: str, threshold_db: float = -30, min_duration: float = 0.5) -> List[Dict[str, float]]:
+    """使用FFmpeg silencedetect检测音频中的静音段。
+
+    Returns:
+        静音段列表 [{start: float, end: float}, ...]
+    """
+    cmd = [
+        'ffmpeg', '-i', file_path,
+        '-af', f'silencedetect=noise={threshold_db}dB:d={min_duration}',
+        '-f', 'null', '-'
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+    silences = []
+    current_start = None
+
+    for line in result.stderr.split('\n'):
+        start_match = re.search(r'silence_start:\s*([\d.]+)', line)
+        if start_match:
+            current_start = float(start_match.group(1))
+
+        end_match = re.search(r'silence_end:\s*([\d.]+)', line)
+        if end_match and current_start is not None:
+            end = float(end_match.group(1))
+            silences.append({'start': current_start, 'end': end})
+            current_start = None
+
+    return silences

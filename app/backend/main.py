@@ -4,6 +4,7 @@ Phase V0.1: 媒体信息、转写、FFmpeg 导出
 """
 
 import asyncio
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -12,7 +13,7 @@ import uvicorn
 
 from services.media_info_service import get_media_info, extract_thumbnail
 from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
-from services.ffmpeg_service import create_export_job, run_export, get_job_status
+from services.ffmpeg_service import create_export_job, run_export, get_job_status, detect_silence
 
 app = FastAPI(title="AI Edit Backend", version="0.3.1")
 executor = ThreadPoolExecutor(max_workers=2)
@@ -42,6 +43,12 @@ class TranscribeLocalRequest(BaseModel):
 
 class ExportStartRequest(BaseModel):
     plan: dict
+
+
+class SilenceDetectRequest(BaseModel):
+    file_path: str
+    threshold_db: float = -30
+    min_duration: float = 0.5
 
 
 class ThumbnailRequest(BaseModel):
@@ -99,6 +106,23 @@ def thumbnail(req: ThumbnailRequest):
         return JSONResponse(status_code=404, content={"error": "Thumbnail extraction failed"})
     from fastapi.responses import Response
     return Response(content=data, media_type="image/jpeg")
+
+
+@app.post("/silence-detect")
+async def silence_detect(request: SilenceDetectRequest):
+    try:
+        silences = detect_silence(
+            request.file_path,
+            request.threshold_db,
+            request.min_duration
+        )
+        return {"success": True, "silences": silences}
+    except FileNotFoundError:
+        return {"success": False, "error": "文件不存在"}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "分析超时"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 
 if __name__ == "__main__":
