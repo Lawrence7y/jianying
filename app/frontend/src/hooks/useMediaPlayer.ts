@@ -15,6 +15,9 @@ export function useMediaPlayer() {
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState<Seconds>(0);
   const [duration, setDuration] = useState<Seconds>(0);
+  const [volume, setVolumeState] = useState(1);
+  const [muted, setMutedState] = useState(false);
+  const [playbackRate, setPlaybackRateState] = useState(1);
 
   // Update duration from timeline total length instead of single video duration
   useEffect(() => {
@@ -215,5 +218,34 @@ export function useMediaPlayer() {
     };
   }, [seekTo, startPlaybackLoop]);
 
-  return { videoRef, playing, currentTime, duration, seekTo, togglePlay, setCurrentTime };
+  const changeVolume = useCallback((vol: number) => {
+    const video = videoRef.current;
+    if (video) {
+      video.volume = Math.max(0, Math.min(1, vol));
+      setVolumeState(video.volume);
+      if (vol > 0 && video.muted) { video.muted = false; setMutedState(false); }
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    if (video) { video.muted = !video.muted; setMutedState(video.muted); }
+  }, []);
+
+  const changeSpeed = useCallback((rate: number) => {
+    const video = videoRef.current;
+    if (video) { video.playbackRate = rate; setPlaybackRateState(rate); }
+  }, []);
+
+  const stepFrame = useCallback((direction: 'forward' | 'backward') => {
+    const video = videoRef.current;
+    if (!video) return;
+    const fps = 30;
+    const frameDuration = 1 / fps;
+    const delta = direction === 'forward' ? frameDuration : -frameDuration;
+    video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    if (!video.paused) video.pause();
+  }, []);
+
+  return { videoRef, playing, currentTime, duration, seekTo, togglePlay, setCurrentTime, volume, muted, playbackRate, changeVolume, toggleMute, changeSpeed, stepFrame };
 }

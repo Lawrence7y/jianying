@@ -125,6 +125,42 @@ function clearSelectionIfMissing(): void {
   if (!stillExists) useTimelineStore.getState().setSelectedClip(null);
 }
 
+function drawWaveform(ctx: CanvasRenderingContext2D, data: Float32Array, x: number, y: number, width: number, height: number, color: string) {
+  const centerY = y + height / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.4;
+  const step = Math.max(1, Math.ceil(data.length / width));
+  for (let i = 0; i < width; i++) {
+    const idx = Math.min(Math.floor(i * step), data.length - 1);
+    const amplitude = Math.min(data[idx] * height * 2, height / 2);
+    ctx.fillRect(x + i, centerY - amplitude, 1, amplitude * 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+async function extractWaveform(file: string): Promise<Float32Array> {
+  const normalizedPath = file.replace(/\\/g, '/');
+  const response = await fetch(`file:///${normalizedPath}`);
+  const arrayBuffer = await response.arrayBuffer();
+  const audioCtx = new OfflineAudioContext(1, 1, 44100);
+  const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+  const rawData = audioBuffer.getChannelData(0);
+  const samples = 1000;
+  const blockSize = Math.floor(rawData.length / samples);
+  const filteredData = new Float32Array(samples);
+  for (let i = 0; i < samples; i++) {
+    let sum = 0;
+    for (let j = 0; j < blockSize; j++) sum += Math.abs(rawData[i * blockSize + j]);
+    filteredData[i] = sum / blockSize;
+  }
+  return filteredData;
+}
+
 function trimBoundsFromInteraction(interaction: InteractionState): TrimBoundsInput {
   return {
     startTimelineIn: interaction.startTimelineIn,
@@ -173,6 +209,7 @@ export default function TimelinePanel() {
   const canvasMinWidth = Math.max(800, LABEL_WIDTH + totalSecs * zoom + 80);
 
   const thumbnailCache = useRef<Map<string, HTMLImageElement>>(new Map());
+  const waveformCache = useRef<Map<string, Float32Array>>(new Map());
   const [thumbnailVersion, setThumbnailVersion] = useState(0);
   const THUMB_CACHE_KEY = 'aiedit_thumbnail_cache_v1';
   const THUMB_CACHE_MAX = 50;
@@ -368,6 +405,23 @@ export default function TimelinePanel() {
           ctx.fillStyle = '#E60012';
           ctx.font = '8px sans-serif';
           ctx.fillText('素材不可用', cx + 4, y + th - 4);
+        }
+
+        if (track.type === 'audio' && 'mediaId' in clip && !isMissing) {
+          const asset = media.find((m) => m.id === clip.mediaId);
+          if (asset) {
+            const cached = waveformCache.current.get(clip.mediaId);
+            if (cached) {
+              drawWaveform(ctx, cached, cx + 1, y + 5, cw - 2, th - 10, color);
+            } else if (!waveformCache.current.has(`loading:${clip.mediaId}`)) {
+              waveformCache.current.set(`loading:${clip.mediaId}`, new Float32Array(0));
+              extractWaveform(asset.path).then((data) => {
+                waveformCache.current.set(clip.mediaId, data);
+                waveformCache.current.delete(`loading:${clip.mediaId}`);
+                setThumbnailVersion((v) => v + 1);
+              }).catch(() => {});
+            }
+          }
         }
       }
 

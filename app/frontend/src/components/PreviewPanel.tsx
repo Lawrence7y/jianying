@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaPlayer } from '../hooks/useMediaPlayer';
 import { useTimelineStore } from '../store/timelineStore';
 import { useUIStore } from '../store/uiStore';
@@ -15,7 +15,7 @@ function formatTimecode(seconds: number): string {
 }
 
 export default function PreviewPanel() {
-  const { videoRef, playing, currentTime, duration, togglePlay, seekTo } = useMediaPlayer();
+  const { videoRef, playing, currentTime, duration, togglePlay, seekTo, volume, muted, playbackRate, changeVolume, toggleMute, changeSpeed, stepFrame } = useMediaPlayer();
   const getTimeline = useTimelineStore((s) => s.getTimeline);
   const seekRequest = useTimelineStore((s) => s.seekRequest);
   const clearSeekRequest = useTimelineStore((s) => s.clearSeekRequest);
@@ -23,8 +23,55 @@ export default function PreviewPanel() {
   const projectFile = useProjectStore((s) => s.projectFile);
   const [objectFit, setObjectFit] = useState<ObjectFitMode>('contain');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const subtitleCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const media = projectFile?.media ?? [];
+
+  const currentSubtitle = useMemo(() => {
+    const timeline = useProjectStore.getState().getTimeline();
+    if (!timeline) return null;
+    const subtitleTrack = timeline.tracks.find(t => t.type === 'subtitle');
+    if (!subtitleTrack) return null;
+    const clip = subtitleTrack.clips.find(c => currentTime >= c.timelineIn && currentTime < c.timelineOut);
+    if (!clip || clip.type !== 'subtitle') return null;
+    return clip.text || null;
+  }, [currentTime]);
+
+  useEffect(() => {
+    const canvas = subtitleCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const video = videoRef.current;
+    if (video) { canvas.width = video.clientWidth; canvas.height = video.clientHeight; }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (currentSubtitle) {
+      const fontSize = Math.max(16, canvas.height * 0.04);
+      ctx.font = `bold ${fontSize}px "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(currentSubtitle, canvas.width / 2, canvas.height * 0.88);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(currentSubtitle, canvas.width / 2, canvas.height * 0.88);
+    }
+  }, [currentSubtitle, currentTime]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') return;
+      switch (e.key) {
+        case 'ArrowLeft': e.preventDefault(); stepFrame('backward'); break;
+        case 'ArrowRight': e.preventDefault(); stepFrame('forward'); break;
+        case 'm': case 'M': toggleMute(); break;
+        case ']': changeSpeed(Math.min(2, playbackRate + 0.25)); break;
+        case '[': changeSpeed(Math.max(0.5, playbackRate - 0.25)); break;
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [playbackRate]);
 
   const currentMediaMissing = useMemo(() => {
     const tl = getTimeline();
@@ -111,6 +158,7 @@ export default function PreviewPanel() {
               onContextMenu={(e) => e.preventDefault()}
               playsInline
             />
+            <canvas ref={subtitleCanvasRef} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '100%', pointerEvents: 'none', zIndex: 2 }} />
           </div>
 
           {/* Footer Controls */}
@@ -132,6 +180,22 @@ export default function PreviewPanel() {
                 </svg>
               )}
             </button>
+
+            <button className="btn" onClick={() => stepFrame('backward')} style={{ fontSize: 11, padding: '2px 6px' }} title="上一帧 (←)">⏮</button>
+            <button className="btn" onClick={() => stepFrame('forward')} style={{ fontSize: 11, padding: '2px 6px' }} title="下一帧 (→)">⏭</button>
+
+            {[0.5, 0.75, 1, 1.25, 1.5, 2].map(rate => (
+              <button key={rate} className="btn" onClick={() => changeSpeed(rate)} title={`${rate}x 速度`}
+                style={{ fontSize: 10, padding: '2px 6px', background: playbackRate === rate ? '#3b82f6' : 'transparent', color: playbackRate === rate ? '#fff' : '#9ca3af' }}>
+                {rate}x
+              </button>
+            ))}
+
+            <button className="btn" onClick={toggleMute} style={{ fontSize: 11, padding: '2px 6px' }} title="静音 (M)">
+              {muted ? '🔇' : volume > 0.5 ? '🔊' : '🔉'}
+            </button>
+            <input type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume}
+              onChange={(e) => changeVolume(parseFloat(e.target.value))} style={{ width: 60 }} title="音量" />
 
             <div className="preview-player-actions">
               <button
