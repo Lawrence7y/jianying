@@ -20,6 +20,13 @@ import { addClipsFromSegments, createClip, deleteClip, trimClip } from '@core/ti
 import type { TimelinePatch } from '@core/timeline-model';
 import type { SelectedSegment } from '@core/project-model/projectTypes';
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  planId?: string;
+}
+
 type AiMode = 'idle' | 'planning' | 'plan_ready' | 'executing' | 'done' | 'error';
 
 interface AiCommandStoreState {
@@ -31,6 +38,18 @@ interface AiCommandStoreState {
   plannerProvider: CommandPlannerProvider;
   useLLM: boolean;
   togglePlanner: () => void;
+
+  // 对话历史
+  messages: ChatMessage[];
+  streamingContent: string;
+  isStreaming: boolean;
+
+  // 对话方法
+  addMessage: (msg: ChatMessage) => void;
+  clearMessages: () => void;
+  setStreamingContent: (content: string) => void;
+  setIsStreaming: (v: boolean) => void;
+  abortPlan: () => void;
 
   setPrompt: (p: string) => void;
   parseAndPlan: () => void;
@@ -73,6 +92,9 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
   traces: [],
   plannerProvider: ruleBasedPlanner,
   useLLM: false,
+  messages: [],
+  streamingContent: '',
+  isStreaming: false,
   togglePlanner: () => set((s) => ({
     useLLM: !s.useLLM,
     plannerProvider: s.useLLM ? ruleBasedPlanner : llmPlannerProvider,
@@ -80,24 +102,89 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
 
   setPrompt: (p) => set({ userPrompt: p }),
 
+  addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg].slice(-20) })),
+  clearMessages: () => set({ messages: [] }),
+  setStreamingContent: (content) => set({ streamingContent: content }),
+  setIsStreaming: (v) => set({ isStreaming: v }),
+  abortPlan: () => {
+    const api = (window as any).electronAPI;
+    if (api?.cancelLlmPlan) api.cancelLlmPlan();
+    set({ mode: 'idle', isStreaming: false, streamingContent: '' });
+  },
+
   parseAndPlan: async () => {
-    const { userPrompt, useLLM } = get();
+    const { userPrompt, useLLM, messages } = get();
     if (!userPrompt.trim()) return;
-    set({ mode: 'planning' });
+
+    const userMsg: ChatMessage = {
+      role: 'user', content: userPrompt, timestamp: new Date().toISOString(),
+    };
+    const updatedMessages = [...messages, userMsg];
+    set({
+      messages: updatedMessages,
+      mode: 'planning',
+      isStreaming: useLLM,
+      streamingContent: '',
+      lastError: null,
+    });
 
     try {
       const ctx = buildContext();
-      const provider = useLLM ? llmPlannerProvider : ruleBasedPlanner;
-      const plan = await provider.plan({ userPrompt, context: ctx });
-      set({ currentPlan: plan, mode: 'plan_ready' });
+      if (useLLM) {
+        const recentMessages = updatedMessages.slice(-10).map(m => ({
+          role: m.role, content: m.content,
+        }));
+        const plan = await llmPlannerProvider.planStream({
+          userPrompt, context: ctx, messages: recentMessages,
+          onChunk: (delta: string) => {
+            set((s) => ({ streamingContent: s.streamingContent + delta }));
+          },
+        });
+        const assistantMsg: ChatMessage = {
+          role: 'assistant', content: plan.summary || get().streamingContent.slice(0, 200),
+          timestamp: new Date().toISOString(), planId: plan.id,
+        };
+        set({
+          messages: [...get().messages, assistantMsg],
+          currentPlan: plan, mode: 'plan_ready',
+          isStreaming: false, streamingContent: '',
+        });
+      } else {
+        const plan = await ruleBasedPlanner.plan({ userPrompt, context: ctx });
+        const assistantMsg: ChatMessage = {
+          role: 'assistant', content: plan.summary,
+          timestamp: new Date().toISOString(), planId: plan.id,
+        };
+        set({
+          messages: [...get().messages, assistantMsg],
+          currentPlan: plan, mode: 'plan_ready',
+        });
+      }
     } catch (e: any) {
       if (useLLM) {
         addTrace('fallback', 'planner', `LLM failed: ${e.message}, using rule-based`);
         const ctx = buildContext();
         const plan = parseUserPrompt(userPrompt, ctx);
-        set({ currentPlan: plan, mode: 'plan_ready', lastError: `LLM 计划失败，已改用规则模式生成计划（${e.message.slice(0, 60)}）` });
+        const assistantMsg: ChatMessage = {
+          role: 'assistant',
+          content: `LLM 失败，已切换规则模式: ${plan.summary}`,
+          timestamp: new Date().toISOString(), planId: plan.id,
+        };
+        set({
+          messages: [...get().messages, assistantMsg],
+          currentPlan: plan, mode: 'plan_ready',
+          isStreaming: false, streamingContent: '',
+          lastError: `LLM 计划失败，已改用规则模式生成计划（${e.message.slice(0, 60)}）`,
+        });
       } else {
-        set({ mode: 'error', lastError: e.message });
+        const errMsg: ChatMessage = {
+          role: 'assistant', content: `错误: ${e.message}`,
+          timestamp: new Date().toISOString(),
+        };
+        set({
+          messages: [...get().messages, errMsg],
+          mode: 'error', lastError: e.message,
+        });
       }
     }
   },
