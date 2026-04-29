@@ -15,6 +15,7 @@ import { clipAtTime, createClip, deleteClip, moveClip, splitClip, trimClip, upda
 import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
 import SceneDetectionDialog from './SceneDetectionDialog';
+import StyleTransferDialog from './StyleTransferDialog';
 
 const BASE_TRACK_HEIGHTS: Record<string, number> = {
   video: 56,
@@ -179,6 +180,7 @@ export default function TimelinePanel() {
   const suppressNextClickRef = useRef(false);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [showSceneDetection, setShowSceneDetection] = useState(false);
+  const [showStyleTransfer, setShowStyleTransfer] = useState(false);
   const timeline = useTimelineStore((s) => s.getTimeline());
   const playhead = useTimelineStore((s) => s.playhead);
   const zoom = useTimelineStore((s) => s.zoom);
@@ -956,6 +958,21 @@ export default function TimelinePanel() {
           >
             分镜检测
           </button>
+          <button 
+            className="btn" 
+            onClick={() => setShowStyleTransfer(true)}
+            style={{
+              padding: '4px 8px',
+              backgroundColor: '#444',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              fontSize: '12px',
+            }}
+          >
+            风格模仿
+          </button>
         </div>
       </div>
       <div className="panel-body" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -1197,6 +1214,9 @@ export default function TimelinePanel() {
       </div>
       {showSceneDetection && (
         <SceneDetectionDialog onClose={() => setShowSceneDetection(false)} />
+      )}
+      {showStyleTransfer && (
+        <StyleTransferDialog onClose={() => setShowStyleTransfer(false)} />
       )}
     </div>
   );

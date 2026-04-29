@@ -339,3 +339,84 @@ def detect_scenes(
         raise Exception('分镜检测超时，请尝试降低灵敏度')
     except Exception as e:
         raise Exception(f'分镜检测失败: {str(e)}')
+
+
+def analyze_video_style(file_path: str) -> dict:
+    """
+    分析视频的剪辑风格
+
+    Args:
+        file_path: 视频文件路径
+
+    Returns:
+        风格参数字典
+    """
+    try:
+        # 分析节奏（使用scene detection获取片段时长）
+        scenes = detect_scenes(file_path, threshold=0.3, min_duration=0.5)
+
+        # 计算节奏参数
+        if len(scenes) > 1:
+            clip_durations = []
+            for i in range(len(scenes) - 1):
+                clip_durations.append(scenes[i+1]['time'] - scenes[i]['time'])
+
+            avg_duration = sum(clip_durations) / len(clip_durations)
+            variance = sum((d - avg_duration) ** 2 for d in clip_durations) / len(clip_durations)
+            cut_frequency = len(scenes) / (scenes[-1]['time'] / 60) if scenes[-1]['time'] > 0 else 0
+        else:
+            avg_duration = 0
+            variance = 0
+            cut_frequency = 0
+
+        # 分析颜色（使用FFmpeg提取颜色信息）
+        cmd = [
+            'ffmpeg',
+            '-i', file_path,
+            '-vf', 'select=eq(n\\,0),signalstats',
+            '-vframes', '1',
+            '-f', 'null',
+            '-'
+        ]
+
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+        # 解析颜色参数（简化版本）
+        brightness = 0.0
+        contrast = 1.0
+        saturation = 1.0
+        hue = 0
+
+        # 从输出中提取颜色信息
+        for line in result.stderr.split('\n'):
+            if 'YAVG' in line:
+                match = re.search(r'YAVG:(\d+\.?\d*)', line)
+                if match:
+                    brightness = (float(match.group(1)) - 128) / 128
+            if 'YMIN' in line and 'YMAX' in line:
+                ymin_match = re.search(r'YMIN:(\d+)', line)
+                ymax_match = re.search(r'YMAX:(\d+)', line)
+                if ymin_match and ymax_match:
+                    ymin = int(ymin_match.group(1))
+                    ymax = int(ymax_match.group(1))
+                    contrast = (ymax - ymin) / 255
+
+        return {
+            'rhythm': {
+                'averageClipDuration': avg_duration,
+                'clipDurationVariance': variance,
+                'cutFrequency': cut_frequency,
+            },
+            'transitions': [
+                {'type': 'cut', 'duration': 0}
+            ],
+            'color': {
+                'brightness': brightness,
+                'contrast': contrast,
+                'saturation': saturation,
+                'hue': hue,
+            }
+        }
+
+    except Exception as e:
+        raise Exception(f'视频分析失败: {str(e)}')

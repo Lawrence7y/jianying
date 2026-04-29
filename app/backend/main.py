@@ -13,7 +13,7 @@ import uvicorn
 
 from services.media_info_service import get_media_info, extract_thumbnail
 from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
-from services.ffmpeg_service import create_export_job, run_export, get_job_status, detect_silence, detect_scenes
+from services.ffmpeg_service import create_export_job, run_export, get_job_status, detect_silence, detect_scenes, analyze_video_style
 
 app = FastAPI(title="AI Edit Backend", version="0.3.1")
 executor = ThreadPoolExecutor(max_workers=2)
@@ -55,6 +55,10 @@ class SceneDetectRequest(BaseModel):
     file_path: str
     threshold: float = 0.3
     min_duration: float = 0.5
+
+
+class AnalyzeStyleRequest(BaseModel):
+    file_path: str
 
 
 class ThumbnailRequest(BaseModel):
@@ -145,6 +149,20 @@ async def scene_detect(request: SceneDetectRequest):
         return {"success": False, "error": "文件不存在"}
     except subprocess.TimeoutExpired:
         return {"success": False, "error": "检测超时"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@app.post("/analyze-style")
+async def analyze_style(request: AnalyzeStyleRequest):
+    """视频风格分析API"""
+    try:
+        style = analyze_video_style(request.file_path)
+        return {"success": True, "style": style}
+    except FileNotFoundError:
+        return {"success": False, "error": "文件不存在"}
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "分析超时"}
     except Exception as e:
         return {"success": False, "error": str(e)}
 
