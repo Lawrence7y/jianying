@@ -14,6 +14,7 @@ import {
 import { clipAtTime, createClip, deleteClip, moveClip, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
 import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
+import SceneDetectionDialog from './SceneDetectionDialog';
 
 const BASE_TRACK_HEIGHTS: Record<string, number> = {
   video: 56,
@@ -177,6 +178,7 @@ export default function TimelinePanel() {
   const containerRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
   const [scrollLeft, setScrollLeft] = useState(0);
+  const [showSceneDetection, setShowSceneDetection] = useState(false);
   const timeline = useTimelineStore((s) => s.getTimeline());
   const playhead = useTimelineStore((s) => s.playhead);
   const zoom = useTimelineStore((s) => s.zoom);
@@ -939,6 +941,21 @@ export default function TimelinePanel() {
           />
           <button className="btn" onClick={handleZoomIn}>+</button>
           <button className="btn" onClick={handleZoomReset}>重置</button>
+          <button 
+            className="btn" 
+            onClick={() => setShowSceneDetection(true)}
+            style={{
+              padding: '4px 8px',
+              backgroundColor: '#444',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              fontSize: '12px',
+            }}
+          >
+            分镜检测
+          </button>
         </div>
       </div>
       <div className="panel-body" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -1178,6 +1195,9 @@ export default function TimelinePanel() {
           </div>
         )}
       </div>
+      {showSceneDetection && (
+        <SceneDetectionDialog onClose={() => setShowSceneDetection(false)} />
+      )}
     </div>
   );
 }

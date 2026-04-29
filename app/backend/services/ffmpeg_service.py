@@ -285,3 +285,57 @@ def detect_silence(file_path: str, threshold_db: float = -30, min_duration: floa
             current_start = None
 
     return silences
+
+
+def detect_scenes(
+    file_path: str,
+    threshold: float = 0.3,
+    min_duration: float = 0.5
+) -> list[dict]:
+    """使用FFmpeg scene filter检测分镜点
+
+    Args:
+        file_path: 视频文件路径
+        threshold: scene检测阈值（0-1，越小越敏感）
+        min_duration: 最小分镜时长（秒）
+
+    Returns:
+        分镜点列表，每个包含time和confidence
+    """
+    cmd = [
+        'ffmpeg',
+        '-i', file_path,
+        '-filter:v', f"select='gt(scene,{threshold})',showinfo",
+        '-f', 'null',
+        '-'
+    ]
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=300
+        )
+
+        scenes = []
+        for line in result.stderr.split('\n'):
+            match = re.search(r'pts_time:(\d+\.?\d*)', line)
+            if match:
+                time = float(match.group(1))
+
+                if scenes and (time - scenes[-1]['time']) < min_duration:
+                    continue
+
+                scenes.append({
+                    'time': time,
+                    'confidence': 0.9,
+                    'type': 'cut'
+                })
+
+        return scenes
+
+    except subprocess.TimeoutExpired:
+        raise Exception('分镜检测超时，请尝试降低灵敏度')
+    except Exception as e:
+        raise Exception(f'分镜检测失败: {str(e)}')
