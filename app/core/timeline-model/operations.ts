@@ -429,6 +429,92 @@ export function updateAudioClip(
   return { timeline: timeline2, patch };
 }
 
+// ─── StyleProfile ────────────────────────────────────────────────────
+
+export interface StyleProfile {
+  rhythm?: { averageClipDuration?: number; clipDurationVariance?: number; cutFrequency?: number };
+  transitions?: Array<{ type: string; duration: number }>;
+  color?: { brightness?: number; contrast?: number; saturation?: number; hue?: number };
+}
+
+export function applyStyleToTimeline(
+  timeline: Timeline,
+  style: StyleProfile,
+  options?: { adjustDuration?: boolean; addTransitions?: boolean; applyColor?: boolean },
+): { timeline: Timeline; patch: TimelinePatch; clipCount: number } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const adjustDuration = options?.adjustDuration !== false;
+  const addTransitions = options?.addTransitions !== false;
+  const applyColor = options?.applyColor !== false;
+
+  let affectedClips = 0;
+
+  for (const track of timeline2.tracks) {
+    if (track.type === 'subtitle') continue;
+
+    for (const clip of track.clips) {
+      if (!isMediaClip(clip)) continue;
+
+      affectedClips++;
+
+      if (adjustDuration && style.rhythm?.averageClipDuration) {
+        const targetDuration = style.rhythm.averageClipDuration;
+        const currentDuration = clip.timelineOut - clip.timelineIn;
+        const newDuration = Math.max(0.5, Math.min(targetDuration, currentDuration));
+        const durationDelta = newDuration - currentDuration;
+        clip.timelineOut = clip.timelineIn + newDuration;
+        clip.sourceOut = clip.sourceIn + newDuration * clip.speed;
+
+        // Shift subsequent clips on the same track
+        const clipIndex = track.clips.indexOf(clip);
+        for (let i = clipIndex + 1; i < track.clips.length; i++) {
+          const next = track.clips[i];
+          next.timelineIn += durationDelta;
+          next.timelineOut += durationDelta;
+        }
+      }
+
+      clip.metadata = {
+        ...clip.metadata,
+        styleTransfer: {
+          appliedAt: new Date().toISOString(),
+          averageClipDuration: adjustDuration ? style.rhythm?.averageClipDuration : undefined,
+          transition: addTransitions ? style.transitions?.[0]?.type ?? 'cut' : undefined,
+          color: applyColor ? style.color : undefined,
+        },
+      };
+    }
+  }
+
+  if (addTransitions && style.rhythm?.averageClipDuration) {
+    timeline2.markers = [
+      ...timeline2.markers,
+      {
+        id: `style_marker_${Date.now()}`,
+        time: Math.max(0, style.rhythm.averageClipDuration),
+        label: 'style-transfer',
+        color: '#3b82f6',
+      },
+    ];
+  }
+
+  recalcDuration(timeline2);
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `应用风格 (平均${style.rhythm?.averageClipDuration?.toFixed(1) ?? '?'}s)`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch, clipCount: affectedClips };
+}
+
 // ─── reorderClips (内部排序) ────────────────────────────────────────
 
 export function reorderClips(timeline: Timeline, trackId: string, clipIds: string[]): { timeline: Timeline; patch: TimelinePatch } {
