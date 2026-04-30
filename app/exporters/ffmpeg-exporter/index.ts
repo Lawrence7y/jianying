@@ -8,6 +8,13 @@ export interface FFmpegExportSegment {
   timelineOut: Seconds;
 }
 
+export interface FFmpegSubtitleSegment {
+  text: string;
+  startTime: number;
+  endTime: number;
+  style?: Record<string, unknown>;
+}
+
 export interface FFmpegExportPlan {
   segments: FFmpegExportSegment[];
   width: number;
@@ -19,4 +26,5 @@ export interface FFmpegExportPlan {
   bitrate?: string;
   hasAudio: boolean;
   audioSegments: FFmpegExportSegment[];
+  subtitleSegments?: FFmpegSubtitleSegment[];
 }

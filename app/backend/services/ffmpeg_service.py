@@ -53,6 +53,30 @@ def _has_audio_stream(file_path: str) -> bool:
         return False
 
 
+def _generate_srt(subtitle_segments: list, srt_path: str):
+    """Generate SRT file from subtitle segments."""
+    with open(srt_path, 'w', encoding='utf-8') as f:
+        for i, seg in enumerate(subtitle_segments, 1):
+            start = _seconds_to_srt_time(seg['startTime'])
+            end = _seconds_to_srt_time(seg['endTime'])
+            text = seg.get('text', '').replace('\n', '\n')
+            f.write(f"{i}\n{start} --> {end}\n{text}\n\n")
+
+
+def _seconds_to_srt_time(seconds: float) -> str:
+    """Convert seconds to SRT time format HH:MM:SS,mmm."""
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    millis = int((seconds - int(seconds)) * 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def _escape_srt_path(path: str) -> str:
+    """Escape SRT path for FFmpeg subtitles filter on Windows."""
+    return path.replace('\\', '/').replace(':', '\\:')
+
+
 def run_export(job_id: str, plan: dict):
     """Execute FFmpeg concat export from export plan."""
     job = _jobs.get(job_id)
@@ -173,7 +197,8 @@ def run_export(job_id: str, plan: dict):
                 # For video, re-encode after concat to ensure valid output container
                 codec = codec_map.get(plan.get("codec"), "libx264")
                 bitrate = plan.get("bitrate")
-                video_output_path = os.path.join(tmpdir, f"video_concat.{output_format}") if audio_segments else output_path
+                has_subs = bool(plan.get("subtitleSegments"))
+                video_output_path = os.path.join(tmpdir, f"video_concat.{output_format}") if (audio_segments or has_subs) else output_path
                 concat_cmd = [
                     "ffmpeg", "-y",
                     "-f", "concat", "-safe", "0", "-i", concat_path,
@@ -192,6 +217,30 @@ def run_export(job_id: str, plan: dict):
                 job.status = "failed"
                 job.error = result.stderr[-800:]
                 return
+
+            # Subtitle burn-in step
+            subtitle_segments = plan.get("subtitleSegments")
+            if subtitle_segments and output_format not in ("mp3", "wav"):
+                srt_path = os.path.join(tmpdir, "subtitles.srt")
+                _generate_srt(subtitle_segments, srt_path)
+                srt_escaped = _escape_srt_path(srt_path)
+                sub_output = os.path.join(tmpdir, f"video_subbed.{output_format}")
+                sub_cmd = [
+                    "ffmpeg", "-y",
+                    "-i", video_output_path,
+                    "-vf", f"subtitles='{srt_escaped}':force_style='FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2'",
+                    "-c:v", codec_map.get(plan.get("codec"), "libx264"),
+                    "-preset", "fast",
+                    "-c:a", "copy",
+                    sub_output,
+                ]
+                job.command = (job.command or "") + " && " + " ".join(sub_cmd)
+                sub_result = subprocess.run(sub_cmd, capture_output=True, text=True, timeout=600)
+                if sub_result.returncode != 0:
+                    job.status = "failed"
+                    job.error = sub_result.stderr[-800:]
+                    return
+                video_output_path = sub_output
 
             if output_format not in ("mp3", "wav") and audio_segments:
                 filter_parts = []

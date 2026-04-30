@@ -94,7 +94,7 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
     setStatusText('exporting');
     setExportStatus('running');
     try {
-      const resultPath = await exportVideo({ format: ext, codec, outputPath });
+      const resultPath = await exportVideo({ format: ext, codec, outputPath, includeSubtitles });
       setProgress(100);
       setStatusText('success');
       setExportStatus('success');
@@ -528,9 +528,19 @@ export default function ExportCenter({ mode = 'modal' }: { mode?: 'page' | 'draw
             </select>
           </SettingsRow>
           {!isAudioOnly && hasSubtitleClips && (
-            <SettingsRow label="字幕">
-              <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>
-                字幕已在时间线中，可随剪映草稿/Debug 包导出；当前 MP4 导出暂不烧录字幕。
+            <SettingsRow label="烧录字幕">
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={includeSubtitles}
+                    onChange={(e) => setIncludeSubtitles(e.target.checked)}
+                  />
+                  <span style={{ fontSize: 12 }}>烧录字幕到画面</span>
+                </label>
+                <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>
+                  将时间线字幕烧录到导出的视频中（Beta）
+                </div>
               </div>
             </SettingsRow>
           )}

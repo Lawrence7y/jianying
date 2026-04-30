@@ -12,6 +12,7 @@ interface ExportOptions {
   outputPath?: string;
   fps?: number;
   bitrate?: string;
+  includeSubtitles?: boolean;
 }
 
 interface FFmpegExportSegment {
@@ -20,12 +21,17 @@ interface FFmpegExportSegment {
   hasAudio?: boolean;
   volume?: number;
 }
+interface FFmpegSubtitleSegment {
+  text: string; startTime: number; endTime: number;
+  style?: Record<string, unknown>;
+}
 interface FFmpegExportPlan {
   segments: FFmpegExportSegment[]; width: number; height: number; fps: number;
   outputFormat: string; outputPath: string; codec: string;
   hasAudio: boolean; audioSegments: FFmpegExportSegment[];
   multiMedia?: boolean;
   bitrate?: string;
+  subtitleSegments?: FFmpegSubtitleSegment[];
 }
 
 function getUniqueMediaIds(clips: MediaClip[]): number {
@@ -89,7 +95,7 @@ export function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath:
 
   const multiMedia = getUniqueMediaIds(getTimelineVisualMediaClips(timeline)) > 1;
 
-  return {
+  const plan: FFmpegExportPlan = {
     segments: isAudioOnly ? audioSegments : segments,
     width: timeline.width, height: timeline.height,
     fps: options?.fps ?? timeline.fps,
@@ -100,6 +106,22 @@ export function compilePlan(timeline: Timeline, media: MediaAsset[], outputPath:
     multiMedia,
     bitrate: options?.bitrate,
   };
+
+  if (options?.includeSubtitles && !isAudioOnly) {
+    const subtitleTrack = timeline.tracks.find(tr => tr.id === 'track_subtitle_main');
+    if (subtitleTrack) {
+      plan.subtitleSegments = subtitleTrack.clips
+        .filter(c => c.type === 'subtitle')
+        .map(c => ({
+          text: (c as any).text,
+          startTime: c.timelineIn,
+          endTime: c.timelineOut,
+          style: (c as any).style,
+        }));
+    }
+  }
+
+  return plan;
 }
 
 export async function exportVideo(options?: ExportOptions): Promise<string | null> {
