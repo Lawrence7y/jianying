@@ -2,12 +2,21 @@ import { create } from 'zustand';
 import type { ProjectTemplate } from '@core/templates';
 import { PRESET_TEMPLATES } from '@core/templates';
 
+interface Track {
+  id: string;
+  type: 'video' | 'audio' | 'subtitle' | 'effect';
+  name: string;
+  locked: boolean;
+  clips: any[];
+}
+
 interface TemplateStoreState {
   templates: ProjectTemplate[];
   selectedTemplate: ProjectTemplate | null;
   
   loadTemplates: () => void;
   selectTemplate: (templateId: string) => void;
+  applyTemplate: (templateId: string) => Track[];
   saveCustomTemplate: (template: Omit<ProjectTemplate, 'id' | 'isPreset'>) => void;
   deleteCustomTemplate: (templateId: string) => void;
   getTemplateById: (templateId: string) => ProjectTemplate | undefined;
@@ -38,6 +47,26 @@ export const useTemplateStore = create<TemplateStoreState>((set, get) => ({
   selectTemplate: (templateId: string) => {
     const template = get().templates.find(t => t.id === templateId);
     set({ selectedTemplate: template || null });
+  },
+
+  applyTemplate: (templateId: string) => {
+    const template = get().templates.find(t => t.id === templateId);
+    if (!template) return [];
+
+    const trackStructure = template.config.trackStructure;
+    if (!trackStructure || trackStructure.length === 0) {
+      return [
+        { id: 'main-video', type: 'video', name: '主视频', locked: false, clips: [] },
+        { id: 'bgm', type: 'audio', name: '背景音乐', locked: false, clips: [] },
+        { id: 'subtitle', type: 'subtitle', name: '字幕', locked: false, clips: [] },
+      ];
+    }
+
+    return trackStructure.map(track => ({
+      ...track,
+      locked: track.locked ?? false,
+      clips: [],
+    }));
   },
 
   saveCustomTemplate: (templateData) => {

@@ -127,7 +127,8 @@ body {
 .workspace-panels {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px 1fr 320px;
+  grid-template-columns: minmax(200px, 240px) minmax(520px, 1fr) minmax(300px, 360px);
+  grid-template-areas: "source preview ai";
   gap: 12px;
   padding: 0 12px;
   overflow: hidden;
@@ -139,6 +140,20 @@ body {
   flex-direction: column;
   overflow: hidden;
   min-height: 0;
+}
+
+.workspace-panel-col--source {
+  grid-area: source;
+}
+
+.workspace-panel-col--preview {
+  grid-area: preview;
+  min-width: 0;
+}
+
+.workspace-panel-col--ai {
+  grid-area: ai;
+  min-width: 0;
 }
 
 .workspace-timeline {
@@ -258,9 +273,9 @@ body {
   flex-direction: column;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: 6px;
   overflow: hidden;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
 
 .panel-header {
@@ -395,6 +410,9 @@ body {
 
 /* Footer */
 .preview-player-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -403,6 +421,14 @@ body {
   border-top: 1px solid #333;
   flex-shrink: 0;
   gap: 12px;
+}
+
+.preview-player-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .preview-player-time {
@@ -573,6 +599,31 @@ body {
   gap: 8px;
   color: var(--color-text-secondary);
   font-size: 13px;
+}
+
+.timeline-empty-state {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+.timeline-marker-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.timeline-marker-diamond {
+  position: absolute;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 10;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 /* ─── Welcome Overlay ──────────────────────────────────────────── */
@@ -853,6 +904,253 @@ body {
   gap: 8px;
   padding: 16px 20px;
   border-top: 1px solid var(--color-border);
+}
+
+.workflow-dialog-overlay {
+  background: rgba(17, 24, 39, 0.46);
+}
+
+.workflow-dialog {
+  width: min(820px, calc(100vw - 40px));
+  max-height: min(760px, calc(100vh - 40px));
+  background: var(--color-surface);
+}
+
+.workflow-dialog--template {
+  width: min(900px, calc(100vw - 40px));
+}
+
+.workflow-dialog-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(260px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.workflow-dialog-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workflow-dialog-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #4b5563;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.workflow-dialog-summary {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 12px;
+  background: #fafafa;
+}
+
+.workflow-dialog-kv {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.workflow-dialog-kv div {
+  display: grid;
+  grid-template-columns: 86px 1fr;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.workflow-dialog-kv dt {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.workflow-dialog-kv dd {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.workflow-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.workflow-file-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.workflow-file-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+.workflow-result-list {
+  overflow: auto;
+  max-height: 320px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.workflow-result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+}
+
+.workflow-result-row:last-child {
+  border-bottom: none;
+}
+
+.ui-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  padding: 16px;
+  border: 1px dashed var(--color-border);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.ui-state strong {
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.ui-state span {
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.ui-state-empty {
+  background: #fafafa;
+}
+
+.ui-state-loading {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.ui-state-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.ui-state-error strong,
+.ui-state-error span {
+  color: #b91c1c;
+}
+
+.template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.template-list-item {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.template-list-item:hover {
+  border-color: var(--color-primary);
+}
+
+.template-list-item.selected {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.template-list-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.template-list-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.template-list-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.template-list-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-list-meta {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.template-aspect-ratio {
+  font-weight: 500;
+}
+
+.template-list-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.template-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 /* ─── Settings ──────────────────────────────────────────────────── */

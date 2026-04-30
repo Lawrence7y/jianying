@@ -14,8 +14,8 @@ export default function TemplateSelector({ onSelect, onCancel }: TemplateSelecto
     loadTemplates();
   }, [loadTemplates]);
 
-  const presetTemplates = templates.filter(t => t.isPreset);
-  const customTemplates = templates.filter(t => !t.isPreset);
+  const presetTemplates = templates.filter((t) => t.isPreset);
+  const customTemplates = templates.filter((t) => !t.isPreset);
 
   const handleSelect = (template: ProjectTemplate) => {
     selectTemplate(template.id);
@@ -28,49 +28,18 @@ export default function TemplateSelector({ onSelect, onCancel }: TemplateSelecto
   };
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      zIndex: 1000,
-    }}>
-      <div style={{
-        backgroundColor: '#1e1e1e',
-        borderRadius: '12px',
-        padding: '24px',
-        width: '600px',
-        maxHeight: '80vh',
-        overflow: 'auto',
-      }}>
-        <h2 style={{ margin: '0 0 20px 0', color: '#fff' }}>选择项目模板</h2>
-        
-        {/* 预设模板 */}
-        <div style={{ marginBottom: '20px' }}>
-          <h3 style={{ color: '#aaa', margin: '0 0 12px 0' }}>预设模板</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
-            {presetTemplates.map(template => (
-              <TemplateCard
-                key={template.id}
-                template={template}
-                isSelected={selectedTemplate?.id === template.id}
-                onClick={() => handleSelect(template)}
-              />
-            ))}
-          </div>
+    <div className="modal-overlay workflow-dialog-overlay">
+      <div className="modal workflow-dialog workflow-dialog--template">
+        <div className="modal-header">
+          <h2>选择项目模板</h2>
+          <button className="btn" onClick={onCancel}>关闭</button>
         </div>
 
-        {/* 自定义模板 */}
-        {customTemplates.length > 0 && (
-          <div style={{ marginBottom: '20px' }}>
-            <h3 style={{ color: '#aaa', margin: '0 0 12px 0' }}>自定义模板</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' }}>
-              {customTemplates.map(template => (
+        <div className="modal-body workflow-dialog-grid">
+          <div className="workflow-dialog-section">
+            <div className="workflow-dialog-section-title">预设模板</div>
+            <div className="template-list">
+              {presetTemplates.map((template) => (
                 <TemplateCard
                   key={template.id}
                   template={template}
@@ -80,35 +49,48 @@ export default function TemplateSelector({ onSelect, onCancel }: TemplateSelecto
               ))}
             </div>
           </div>
-        )}
 
-        {/* 按钮 */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '20px' }}>
-          <button
-            onClick={onCancel}
-            style={{
-              padding: '8px 16px',
-              backgroundColor: '#444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-            }}
-          >
-            取消
-          </button>
-          <button
-            onClick={handleConfirm}
-            disabled={!selectedTemplate}
-            style={{
-              padding: '8px 16px',
-              backgroundColor: selectedTemplate ? '#3b82f6' : '#666',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: selectedTemplate ? 'pointer' : 'not-allowed',
-            }}
-          >
+          <div className="workflow-dialog-section">
+            <div className="workflow-dialog-section-title">自定义模板</div>
+            {customTemplates.length > 0 ? (
+              <div className="template-list">
+                {customTemplates.map((template) => (
+                  <TemplateCard
+                    key={template.id}
+                    template={template}
+                    isSelected={selectedTemplate?.id === template.id}
+                    onClick={() => handleSelect(template)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="ui-state ui-state-empty">
+                <strong>暂无自定义模板</strong>
+                <span>保存项目配置后会出现在这里。</span>
+              </div>
+            )}
+
+            <div className="workflow-dialog-summary">
+              <div className="workflow-dialog-section-title">当前选择</div>
+              {selectedTemplate ? (
+                <dl className="workflow-dialog-kv">
+                  <div><dt>名称</dt><dd>{selectedTemplate.name}</dd></div>
+                  <div><dt>尺寸</dt><dd>{selectedTemplate.config.project.width}x{selectedTemplate.config.project.height}</dd></div>
+                  <div><dt>帧率</dt><dd>{selectedTemplate.config.project.fps}fps</dd></div>
+                </dl>
+              ) : (
+                <div className="ui-state ui-state-empty">
+                  <strong>请选择模板</strong>
+                  <span>创建前先确认项目尺寸和帧率。</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn" onClick={onCancel}>取消</button>
+          <button className="btn btn-primary" onClick={handleConfirm} disabled={!selectedTemplate}>
             创建项目
           </button>
         </div>
@@ -117,33 +99,39 @@ export default function TemplateSelector({ onSelect, onCancel }: TemplateSelecto
   );
 }
 
-function TemplateCard({ 
-  template, 
-  isSelected, 
-  onClick 
-}: { 
-  template: ProjectTemplate; 
-  isSelected: boolean; 
+function TemplateCard({
+  template,
+  isSelected,
+  onClick,
+}: {
+  template: ProjectTemplate;
+  isSelected: boolean;
   onClick: () => void;
 }) {
+  const platformSpec = template.config.platformSpec;
+
   return (
-    <div
+    <button
+      type="button"
       onClick={onClick}
-      style={{
-        padding: '16px',
-        backgroundColor: isSelected ? '#3b82f6' : '#2a2a2a',
-        borderRadius: '8px',
-        cursor: 'pointer',
-        border: isSelected ? '2px solid #60a5fa' : '2px solid transparent',
-        transition: 'all 0.2s',
-      }}
+      className={`template-list-item ${isSelected ? 'selected' : ''}`}
     >
-      <div style={{ fontSize: '24px', marginBottom: '8px' }}>{template.icon}</div>
-      <div style={{ color: '#fff', fontWeight: 'bold', marginBottom: '4px' }}>{template.name}</div>
-      <div style={{ color: '#aaa', fontSize: '12px' }}>{template.description}</div>
-      <div style={{ color: '#888', fontSize: '11px', marginTop: '8px' }}>
-        {template.config.project.width}x{template.config.project.height} • {template.config.project.fps}fps
-      </div>
-    </div>
+      <span className="template-list-icon">{template.icon}</span>
+      <span className="template-list-content">
+        <span className="template-list-title">{template.name}</span>
+        <span className="template-list-desc">{template.description}</span>
+        {platformSpec?.tags && platformSpec.tags.length > 0 && (
+          <span className="template-list-tags">
+            {platformSpec.tags.map((tag, i) => (
+              <span key={i} className="template-tag">{tag}</span>
+            ))}
+          </span>
+        )}
+      </span>
+      <span className="template-list-meta">
+        {template.config.project.width}x{template.config.project.height} · {template.config.project.fps}fps
+        {platformSpec?.aspectRatio && <span className="template-aspect-ratio"> · {platformSpec.aspectRatio}</span>}
+      </span>
+    </button>
   );
 }

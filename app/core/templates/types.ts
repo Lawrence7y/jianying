@@ -9,6 +9,20 @@ export interface ProjectTemplate {
   config: TemplateConfig;
 }
 
+export interface TrackConfig {
+  id: string;
+  type: 'video' | 'audio' | 'subtitle' | 'effect';
+  name: string;
+  locked?: boolean;
+}
+
+export interface PlatformSpec {
+  maxDuration?: number;
+  aspectRatio?: string;
+  recommendedFps?: number;
+  tags?: string[];
+}
+
 export interface TemplateConfig {
   // 项目设置
   project: {
@@ -36,4 +50,10 @@ export interface TemplateConfig {
     quality: 'high' | 'medium' | 'low';
     bitrate: string;
   };
+  // 轨道结构
+  trackStructure?: TrackConfig[];
+  // AI提示词预设
+  aiPromptPresets?: string[];
+  // 平台规格
+  platformSpec?: PlatformSpec;
 }
