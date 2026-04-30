@@ -6,8 +6,9 @@
   "main": "electron/main.js",
   "scripts": {
     "dev:renderer": "vite",
-    "dev:electron": "electron .",
-    "dev": "vite build && electron .",
+    "dev:electron": "electron . --dev",
+    "dev": "npm run start:built",
+    "start:built": "vite build && electron .",
     "build:renderer": "vite build",
     "build:electron": "npx tsc -p electron/tsconfig.json",
     "dist:win": "npm run build:electron && npm run build:renderer && electron-builder --config electron-builder.yml",
@@ -17,8 +18,13 @@
     "verify:subtitles-phase2": "node scripts/verify-subtitles-phase2.mjs",
     "verify:audio-phase3": "node scripts/verify-audio-phase3.mjs",
     "verify:ai-phase4": "node scripts/verify-ai-phase4.mjs",
+    "verify:ai-test-interface": "node scripts/verify-ai-test-interface.mjs",
+    "verify:ui-layout-polish": "node scripts/verify-ui-layout-polish.mjs",
+    "verify:startup-mode": "node scripts/verify-startup-mode.mjs",
     "verify:preview-ux-phase5": "node scripts/verify-preview-ux-phase5.mjs",
-    "verify:preview-sequential-playback": "node --experimental-strip-types scripts/verify-preview-sequential-playback.mjs"
+    "verify:preview-sequential-playback": "node --experimental-strip-types scripts/verify-preview-sequential-playback.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed"
   },
   "dependencies": {
     "lucide-react": "^1.11.0",
@@ -27,6 +33,7 @@
     "zustand": "^4.5.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.59.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
