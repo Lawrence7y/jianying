@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react';
-import { useTimelineStore } from '../store/timelineStore';
+import { useTimelineStore, type SnapType } from '../store/timelineStore';
 import { useUIStore } from '../store/uiStore';
 import { useProjectStore } from '../store/projectStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -97,11 +97,23 @@ function getClipTooltip(clip: Clip, media: MediaAsset[]): string {
   return `${fileName}\n时间: ${timeRange}\n${clip.name || ''}`;
 }
 
+interface SnapCandidate {
+  time: number;
+  type: SnapType;
+}
+
 function snapTime(value: number, candidates: number[], threshold = 0.3): number {
   for (const candidate of candidates) {
     if (Math.abs(value - candidate) <= threshold) return candidate;
   }
   return value;
+}
+
+function snapTimeWithType(value: number, candidates: SnapCandidate[], threshold = 0.3): { snapped: number; type: SnapType | null } {
+  for (const candidate of candidates) {
+    if (Math.abs(value - candidate.time) <= threshold) return { snapped: candidate.time, type: candidate.type };
+  }
+  return { snapped: value, type: null };
 }
 
 function collectSnapCandidates(timeline: Timeline, excludeClipId: string | null, playhead: number): number[] {
@@ -114,6 +126,33 @@ function collectSnapCandidates(timeline: Timeline, excludeClipId: string | null,
     }
   }
   return Array.from(candidates).sort((a, b) => a - b);
+}
+
+function collectSnapCandidatesWithType(timeline: Timeline, excludeClipId: string | null, playhead: number): SnapCandidate[] {
+  const candidates: SnapCandidate[] = [];
+  const seen = new Set<number>();
+  const add = (time: number, type: SnapType) => {
+    if (!seen.has(time)) {
+      seen.add(time);
+      candidates.push({ time, type });
+    }
+  };
+  add(0, 'clip-edge');
+  add(playhead, 'playhead');
+  for (const track of timeline.tracks) {
+    for (const clip of track.clips) {
+      if (clip.id === excludeClipId) continue;
+      add(clip.timelineIn, 'clip-edge');
+      add(clip.timelineOut, 'clip-edge');
+    }
+  }
+  if (timeline.markers) {
+    for (const marker of timeline.markers) {
+      add(marker.time, 'marker');
+    }
+  }
+  candidates.sort((a, b) => a.time - b.time);
+  return candidates;
 }
 
 function isEditableTextTarget(target: EventTarget | null): boolean {
@@ -201,6 +240,7 @@ export default function TimelinePanel() {
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const isDraggingPlayhead = useRef(false);
+  const snapIndicator = useTimelineStore((s) => s.snapIndicator);
 
   const media = projectFile?.media ?? [];
   const wheelZoomMode = useSettingsStore((s) => s.timeline.wheelZoom);
@@ -478,6 +518,24 @@ export default function TimelinePanel() {
       }
     }
 
+    if (snapIndicator.visible) {
+      const SNAP_COLORS: Record<SnapType, string> = {
+        'clip-edge': '#3b82f6',
+        'playhead': '#22c55e',
+        'marker': '#eab308',
+      };
+      const snapX = LABEL_WIDTH + snapIndicator.position * zoom;
+      ctx.save();
+      ctx.strokeStyle = SNAP_COLORS[snapIndicator.type];
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(snapX, RULER_HEIGHT);
+      ctx.lineTo(snapX, height);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const px = LABEL_WIDTH + playhead * zoom;
     ctx.strokeStyle = '#e03a3a';
     ctx.lineWidth = 2;
@@ -497,6 +555,7 @@ export default function TimelinePanel() {
     thumbnailVersion,
     defaultTrackHeight,
     getVisibleTracks,
+    snapIndicator,
   ]);
 
   useEffect(() => {
@@ -750,16 +809,32 @@ export default function TimelinePanel() {
     if (interaction?.mode === 'trim-left' || interaction?.mode === 'trim-right') {
       suppressNextClickRef.current = true;
       const deltaTime = (e.clientX - interaction.startMouseX) / zoom;
-      const candidates = snapEnabled ? collectSnapCandidates(tl, interaction.clipId, playhead) : [];
+      const typedCandidates = snapEnabled ? collectSnapCandidatesWithType(tl, interaction.clipId, playhead) : [];
       const bounds = trimBoundsFromInteraction(interaction);
       if (interaction.mode === 'trim-left') {
         let newIn = interaction.startTimelineIn + deltaTime;
-        if (snapEnabled) newIn = snapTime(newIn, candidates);
+        if (snapEnabled) {
+          const result = snapTimeWithType(newIn, typedCandidates);
+          newIn = result.snapped;
+          if (result.type) {
+            useTimelineStore.getState().setSnapIndicator({ visible: true, position: newIn, type: result.type });
+          } else {
+            useTimelineStore.getState().clearSnapIndicator();
+          }
+        }
         newIn = clampLeftTrimTimelineIn(newIn, bounds);
         setInteraction({ ...interaction, currentTimelineIn: newIn });
       } else {
         let newOut = interaction.startTimelineOut + deltaTime;
-        if (snapEnabled) newOut = snapTime(newOut, candidates);
+        if (snapEnabled) {
+          const result = snapTimeWithType(newOut, typedCandidates);
+          newOut = result.snapped;
+          if (result.type) {
+            useTimelineStore.getState().setSnapIndicator({ visible: true, position: newOut, type: result.type });
+          } else {
+            useTimelineStore.getState().clearSnapIndicator();
+          }
+        }
         newOut = clampRightTrimTimelineOut(newOut, bounds);
         setInteraction({ ...interaction, currentTimelineOut: newOut });
       }
@@ -770,7 +845,16 @@ export default function TimelinePanel() {
       suppressNextClickRef.current = true;
       const deltaTime = (e.clientX - interaction.startMouseX) / zoom;
       let newIn = Math.max(0, interaction.startTimelineIn + deltaTime);
-      if (snapEnabled) newIn = snapTime(newIn, collectSnapCandidates(tl, interaction.clipId, playhead));
+      if (snapEnabled) {
+        const typedCandidates = collectSnapCandidatesWithType(tl, interaction.clipId, playhead);
+        const result = snapTimeWithType(newIn, typedCandidates);
+        newIn = result.snapped;
+        if (result.type) {
+          useTimelineStore.getState().setSnapIndicator({ visible: true, position: newIn, type: result.type });
+        } else {
+          useTimelineStore.getState().clearSnapIndicator();
+        }
+      }
       setInteraction({
         ...interaction,
         currentTimelineIn: newIn,
@@ -806,6 +890,7 @@ export default function TimelinePanel() {
   }, [interaction, zoom, media, findClipAtMouse, snapEnabled, playhead]);
 
   const handleMouseUp = useCallback(() => {
+    useTimelineStore.getState().clearSnapIndicator();
     // Stop playhead drag
     if (isDraggingPlayhead.current) {
       isDraggingPlayhead.current = false;
@@ -867,6 +952,7 @@ export default function TimelinePanel() {
 
   const handleMouseLeave = useCallback(() => {
     setTooltip(null);
+    useTimelineStore.getState().clearSnapIndicator();
     if (isDraggingPlayhead.current) {
       isDraggingPlayhead.current = false;
       if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair';

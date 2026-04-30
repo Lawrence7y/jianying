@@ -3,18 +3,23 @@ import type { Timeline, Seconds, MediaClip, SubtitleClip, Clip, ClipType } from 
 import { createClip, trimClip, splitClip, moveClip, deleteClip } from '@core/timeline-model';
 import { useProjectStore } from './projectStore';
 
+export type SnapType = 'clip-edge' | 'playhead' | 'marker';
+
 interface TimelineUIState {
   playhead: Seconds;
   zoom: number; // pixels per second
   selectedClipId: string | null;
   /** Timestamp for one-off seek requests (e.g. timeline click). PreviewPanel consumes this. */
   seekRequest: number | null;
+  snapIndicator: { visible: boolean; position: number; type: SnapType };
 
   setPlayhead: (t: Seconds) => void;
   setZoom: (z: number) => void;
   setSelectedClip: (id: string | null) => void;
   requestSeek: (time: Seconds) => void;
   clearSeekRequest: () => void;
+  setSnapIndicator: (indicator: { visible: boolean; position: number; type: SnapType }) => void;
+  clearSnapIndicator: () => void;
 
   addClipFromTranscript: (
     mediaId: string,
@@ -38,12 +43,15 @@ export const useTimelineStore = create<TimelineUIState>((set, get) => ({
   zoom: 50,
   selectedClipId: null,
   seekRequest: null,
+  snapIndicator: { visible: false, position: 0, type: 'clip-edge' as SnapType },
 
   setPlayhead: (t) => set({ playhead: t }),
   setZoom: (z) => set({ zoom: Math.max(10, Math.min(500, z)) }),
   setSelectedClip: (id) => set({ selectedClipId: id }),
   requestSeek: (time) => set({ playhead: time, seekRequest: time }),
   clearSeekRequest: () => set({ seekRequest: null }),
+  setSnapIndicator: (indicator) => set({ snapIndicator: indicator }),
+  clearSnapIndicator: () => set({ snapIndicator: { visible: false, position: 0, type: 'clip-edge' as SnapType } }),
 
   addClipFromTranscript: (mediaId, trackId, sourceIn, sourceOut, timelineIn, text, transcriptSegmentIds) => {
     const store = useProjectStore.getState();
