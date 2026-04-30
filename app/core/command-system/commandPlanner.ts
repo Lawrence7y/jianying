@@ -111,6 +111,10 @@ const STYLE_ACTION_HINTS: Record<string, { summary: string; warnings: string[] }
 const FILLER_WORDS = ['嗯', '啊', '呃', '然后', '就是', '那个', '这个', '其实'];
 const STRONG_FILLER_STARTERS = ['嗯', '啊', '呃', '然后', '就是', '那个'];
 
+const BEAT_SYNC_KEYWORDS = ['卡点', '踩点', '对齐节拍', '节奏剪辑', '一键卡点'];
+const BGM_KEYWORDS = ['配乐', '配BGM', '加背景音乐', '背景音乐'];
+const TRANSITION_KEYWORDS = ['加转场', '转场效果', '过渡效果'];
+
 function flattenSegments(ctx: PlannerContext): PlannerSegment[] {
   return ctx.transcripts.flatMap((segments, transcriptIndex) =>
     segments.map((segment, segmentIndex) => ({ ...segment, transcriptIndex, segmentIndex })),
@@ -525,6 +529,73 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
       createdAt: new Date().toISOString(),
     };
     addTrace(plan.id, 'planner', 'phase4 generated title and summary suggestions');
+    return plan;
+  }
+
+  // Beat sync / one-click sync
+  if (includesAny(lower, BEAT_SYNC_KEYWORDS) || includesAny(lower, BGM_KEYWORDS)) {
+    const isOneClick = lower.includes('一键');
+    const hasTransition = includesAny(lower, TRANSITION_KEYWORDS);
+    const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
+    if (!ctx.hasMedia || mediaItems.length === 0) return clarification('请先导入视频素材。');
+    const bgmMedia = (ctx.media ?? []).find((item) => item.type === 'audio' || item.type === 'music');
+    if (!bgmMedia) return clarification('请先导入BGM音频素材。');
+
+    if (isOneClick || hasTransition) {
+      const plan = readyPlan(prompt, `一键卡点+转场: 自动检测节拍并对齐${hasTransition ? '，添加转场效果' : ''}`, [{
+        id: nextCommandId(),
+        type: 'one_click_sync',
+        payload: {
+          mediaId: mediaItems[0].id,
+          bgmMediaId: bgmMedia.id,
+          targetTrackId: 'track_video_main',
+          transitionType: hasTransition ? 'auto' : undefined,
+          syncMode: 'beat',
+        },
+        reason: '一键卡点对齐BGM节拍',
+        requiresConfirmation: true,
+        createdAt: new Date().toISOString(),
+      }], ['节拍检测基于音频能量分析，可能需要手动微调。']);
+      addTrace(plan.id, 'planner', `beat sync: one_click_sync, bgm=${bgmMedia.id}`);
+      return plan;
+    }
+
+    const plan = readyPlan(prompt, '检测BGM节拍并对齐视频片段', [{
+      id: nextCommandId(),
+      type: 'beat_sync',
+      payload: {
+        mediaId: mediaItems[0].id,
+        bgmMediaId: bgmMedia.id,
+        targetTrackId: 'track_video_main',
+        sensitivity: 'medium',
+        snapToBeat: true,
+      },
+      reason: '卡点对齐BGM节拍',
+      requiresConfirmation: true,
+      createdAt: new Date().toISOString(),
+    }], ['节拍检测基于音频能量分析，可能需要手动微调。']);
+    addTrace(plan.id, 'planner', `beat sync: detect+align, bgm=${bgmMedia.id}`);
+    return plan;
+  }
+
+  // Auto transition
+  if (includesAny(lower, TRANSITION_KEYWORDS)) {
+    if (!ctx.timeline) return clarification('时间线为空，无法添加转场。');
+    const allClipIds = ctx.timeline.tracks.flatMap((t: any) => t.clips.map((c: any) => c.id));
+    if (allClipIds.length < 2) return clarification('至少需要2个片段才能添加转场。');
+    const plan = readyPlan(prompt, '为片段之间添加转场效果', [{
+      id: nextCommandId(),
+      type: 'auto_transition',
+      payload: {
+        clipIds: allClipIds,
+        transitionType: 'auto',
+        duration: 0.5,
+      },
+      reason: '自动添加转场效果',
+      requiresConfirmation: true,
+      createdAt: new Date().toISOString(),
+    }], ['自动选择的转场效果可能需要手动调整。']);
+    addTrace(plan.id, 'planner', `auto transition: ${allClipIds.length} clips`);
     return plan;
   }
 

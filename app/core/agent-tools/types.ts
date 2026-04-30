@@ -113,4 +113,8 @@ export interface ToolActions {
   exportVideo: () => Promise<void>;
   exportAudio: () => Promise<void>;
   createExportJob: (targets: Array<{ format: string; presetId?: string }>) => Promise<void>;
+  // Beat sync 操作
+  beatSync: (mediaId: string, bgmMediaId: string, options: { sensitivity?: string; snapToBeat?: boolean }) => Promise<void>;
+  autoTransition: (clipIds: string[], transitionType: string, duration?: number) => void;
+  oneClickSync: (mediaId: string, bgmMediaId: string, options: { transitionType?: string; syncMode?: string }) => Promise<void>;
 }

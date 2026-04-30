@@ -45,6 +45,12 @@ const TOOL_SCHEMAS_PROMPT = `
 - generate.title - 生成标题（参数: timelineId, count, style）
 - generate.coverCopy - 生成封面文案（参数: timelineId, count, maxChars）
 
+### 节拍同步工具（normal级别，需用户确认）
+- beatSync.detect - 检测音频BGM节拍点（参数: bgmMediaId, sensitivity?）
+- beatSync.align - 将视频片段对齐到节拍点（参数: mediaId, targetTrackId, snapToBeat?）
+- beatSync.oneClick - 一键卡点：自动检测节拍并生成对齐剪辑（参数: mediaId, bgmMediaId, targetTrackId, transitionType?, syncMode?）
+- beatSync.autoTransition - 为片段之间自动添加转场效果（参数: clipIds, transitionType, duration?）
+
 ### 交互工具（safe级别）
 - ask.clarification - 向用户提问（参数: question, options?）
 `;
@@ -108,7 +114,19 @@ ${TOOL_SCHEMAS_PROMPT}
 
 用户: "压缩到1分钟以内"
 → 保留核心片段，压缩总时长
-→ 工具调用: smart.compressDuration(targetDuration: 60)`;
+→ 工具调用: smart.compressDuration(targetDuration: 60)
+
+用户: "帮我把这段视频卡点对齐这首BGM"
+→ 检测BGM节拍，将视频片段对齐到节拍点
+→ 工具调用: beatSync.detect + beatSync.align
+
+用户: "一键卡点，加上转场"
+→ 自动检测节拍并对齐，添加转场效果
+→ 工具调用: beatSync.oneClick
+
+用户: "在片段之间加转场"
+→ 自动选择合适的转场效果并应用
+→ 工具调用: beatSync.autoTransition`;
 
 export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
   const allSegments = ctx.transcripts.flat();
@@ -178,7 +196,7 @@ const REPAIR_SYSTEM_PROMPT = `你之前输出的格式无法解析。请严格�
 
 【COMPLETE】
 
-可用工具：timeline.getClips, timeline.getTracks, timeline.getStats, media.getList, media.getInfo, media.searchTranscript, project.getStatus, project.getSettings, smart.getFillerWords, smart.getHighlights, export.getCapabilities, timeline.addClip, timeline.addClipsFromRanges, timeline.trimClip, timeline.splitClip, timeline.moveClip, timeline.reorderClips, timeline.deleteClips, export.jianyingDraft, export.video, export.audio, export.createJob, smart.removeSilence, smart.removeFillerWords, smart.extractHighlights, smart.compressDuration, generate.subtitles, generate.title, generate.coverCopy, ask.clarification`;
+可用工具：timeline.getClips, timeline.getTracks, timeline.getStats, media.getList, media.getInfo, media.searchTranscript, project.getStatus, project.getSettings, smart.getFillerWords, smart.getHighlights, export.getCapabilities, timeline.addClip, timeline.addClipsFromRanges, timeline.trimClip, timeline.splitClip, timeline.moveClip, timeline.reorderClips, timeline.deleteClips, export.jianyingDraft, export.video, export.audio, export.createJob, smart.removeSilence, smart.removeFillerWords, smart.extractHighlights, smart.compressDuration, generate.subtitles, generate.title, generate.coverCopy, beatSync.detect, beatSync.align, beatSync.oneClick, beatSync.autoTransition, ask.clarification`;
 
 export function buildRepairPrompt(originalContent: string, parseError: string) {
   return {

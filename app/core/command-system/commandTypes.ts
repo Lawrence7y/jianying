@@ -39,6 +39,9 @@ export type AiCommandType =
   | 'export_jianying_draft'
   | 'export_audio_only'
   | 'create_export_job'
+  | 'beat_sync'
+  | 'auto_transition'
+  | 'one_click_sync'
   | 'ask_clarification';
 
 // ─── Risk Level ─────────────────────────────────────────────────────
@@ -64,6 +67,9 @@ export const COMMAND_RISK_MAP: Record<AiCommandType, AiCommandRiskLevel> = {
   export_jianying_draft: 'high',
   export_audio_only: 'high',
   create_export_job: 'high',
+  beat_sync: 'high',
+  auto_transition: 'medium',
+  one_click_sync: 'high',
   ask_clarification: 'low',
 };
 
@@ -200,6 +206,28 @@ export interface CreateExportJobPayload {
 export interface AskClarificationPayload {
   question: string;
   options?: string[];
+}
+
+export interface BeatSyncPayload {
+  mediaId: string;
+  bgmMediaId: string;
+  targetTrackId: string;
+  sensitivity?: 'low' | 'medium' | 'high';
+  snapToBeat?: boolean;
+}
+
+export interface AutoTransitionPayload {
+  clipIds: string[];
+  transitionType: 'crossfade' | 'dissolve' | 'wipe' | 'zoom' | 'auto';
+  duration?: number;
+}
+
+export interface OneClickSyncPayload {
+  mediaId: string;
+  bgmMediaId: string;
+  targetTrackId: string;
+  transitionType?: 'crossfade' | 'dissolve' | 'auto';
+  syncMode?: 'beat' | 'phrase' | 'bar';
 }
 
 // ─── Execution Result ───────────────────────────────────────────────
