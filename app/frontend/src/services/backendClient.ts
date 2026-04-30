@@ -256,6 +256,22 @@ export async function getExportStatus(jobId: string): Promise<BackendExportJobSt
   return res.json();
 }
 
+export interface KeyframeResult {
+  duration: number;
+  frameCount: number;
+  frames: Array<{ timestamp: number; index: number; data: string }>;
+}
+
+export async function getKeyframes(path: string, maxFrames = 8): Promise<KeyframeResult> {
+  const res = await fetch(`${BASE_URL}/api/media/keyframes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, maxFrames }),
+  });
+  if (!res.ok) throw new Error(`Keyframe extraction failed: ${res.statusText}`);
+  return res.json();
+}
+
 export async function getThumbnail(filePath: string, time?: number, width?: number, height?: number): Promise<string | null> {
   const res = await fetch(`${BASE_URL}/api/media/thumbnail`, {
     method: 'POST',

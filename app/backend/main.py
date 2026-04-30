@@ -14,6 +14,7 @@ import uvicorn
 from services.media_info_service import get_media_info, extract_thumbnail
 from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
 from services.ffmpeg_service import create_export_job, run_export, get_job_status, detect_silence, detect_scenes, analyze_video_style
+from services.keyframe_service import extract_keyframes
 
 app = FastAPI(title="AI Edit Backend", version="0.3.1")
 executor = ThreadPoolExecutor(max_workers=2)
@@ -68,6 +69,11 @@ class ThumbnailRequest(BaseModel):
     height: Optional[int] = 90
 
 
+class KeyframeRequest(BaseModel):
+    path: str
+    max_frames: int = 8
+
+
 @app.get("/health", response_model=HealthResponse)
 def health_check():
     return HealthResponse(status="ok", version="0.3.1")
@@ -116,6 +122,16 @@ def thumbnail(req: ThumbnailRequest):
         return JSONResponse(status_code=404, content={"error": "Thumbnail extraction failed"})
     from fastapi.responses import Response
     return Response(content=data, media_type="image/jpeg")
+
+
+@app.post("/api/media/keyframes")
+async def media_keyframes(req: KeyframeRequest):
+    try:
+        result = extract_keyframes(req.path, req.max_frames)
+        return result
+    except Exception as e:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=400, content={"error": str(e)})
 
 
 @app.post("/silence-detect")
