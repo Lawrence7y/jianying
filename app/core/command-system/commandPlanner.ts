@@ -1,6 +1,7 @@
 import type { AiCommandEnvelope, AiCommandPlan, AiCommandPlanStatus } from './commandTypes';
 import type { Timeline, MediaClip } from '../timeline-model/types';
 import type { TranscriptSegment, SelectedSegment } from '../project-model/projectTypes';
+import type { VisualSummary } from '../visual-summarizer';
 import { addTrace } from './commandTrace';
 
 export interface CommandPlannerProvider {
@@ -32,6 +33,8 @@ export interface PlannerContext {
   crossMediaCount?: number;
   // V0.8: media list for LLM clip creation
   media?: Array<{ id: string; name: string; type: string; duration?: number }>;
+  // V0.9: visual summaries for vision-capable LLMs
+  visualSummaries?: VisualSummary[];
 }
 
 function nextPlanId(): string { return `plan_${Date.now().toString(36)}`; }
@@ -63,6 +66,46 @@ const TOPIC_ALIASES: Record<string, string> = {
   问题: 'problem',
   亮点: 'highlight',
   highlight: 'highlight',
+};
+
+const STYLE_KEYWORDS: Record<string, string[]> = {
+  douyin: ['抖音', '卡点', '节奏感', '短平快', '爆款'],
+  cinematic: ['电影感', '大片', '慢镜头', '大气', '质感'],
+  vlog: ['vlog', '日常', '生活', '轻松', '温馨'],
+  tutorial: ['教程', '教学', '步骤', '讲解', '干货'],
+  funny: ['搞笑', '沙雕', '鬼畜', '魔性', '整活'],
+};
+
+const ACTION_KEYWORDS: Record<string, string[]> = {
+  highlight: ['高光', '精彩', '亮点', '最好看的', '精华'],
+  remove_filler: ['去掉', '删除', '剪掉', '废话', '停顿', '空白'],
+  compress: ['压缩', '缩短', '精简', '太长了', '冗长'],
+  reorder: ['重排', '调整顺序', '先', '后', '顺序'],
+  add_subtitles: ['加字幕', '加标题', '加文字'],
+  generate_title: ['起标题', '取名字', '标题'],
+};
+
+const STYLE_ACTION_HINTS: Record<string, { summary: string; warnings: string[] }> = {
+  douyin: {
+    summary: '提取精彩片段，压缩到15-60秒，快节奏剪辑',
+    warnings: ['当前只会生成基础串接草案，不会自动卡点或配BGM；如需更强节奏感，请补充音乐或时长要求。'],
+  },
+  cinematic: {
+    summary: '筛选有电影质感的片段，建议添加慢镜头和调色',
+    warnings: ['自动慢镜头和调色为建议项，需手动在剪辑软件中应用。'],
+  },
+  vlog: {
+    summary: '选取日常温馨片段，轻松节奏排列',
+    warnings: ['当前仅按文本语义筛选，不会自动配乐或加转场。'],
+  },
+  tutorial: {
+    summary: '去除废话和停顿，保留核心教学步骤，建议加字幕',
+    warnings: ['填充词检测基于文本规则，可能误判，请预览后确认。'],
+  },
+  funny: {
+    summary: '提取搞笑/魔性片段，快节奏拼接',
+    warnings: ['搞笑片段筛选基于关键词，效果取决于素材内容质量。'],
+  },
 };
 
 const FILLER_WORDS = ['嗯', '啊', '呃', '然后', '就是', '那个', '这个', '其实'];
@@ -181,6 +224,27 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
 
   if (isShortVideoStylePrompt(lower)) {
     return createShortVideoAssemblyPlan(prompt, ctx);
+  }
+
+  // Media-assembly prompts: put all imported media onto timeline
+  if ((lower.includes('素材') && lower.includes('放到时间线')) || lower.includes('拖到轨道')) {
+    const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
+    if (!ctx.hasMedia || mediaItems.length === 0) return clarification('请先导入可用的视频素材。');
+    const ranges = mediaItems.map((item) => ({
+      mediaId: item.id,
+      sourceIn: 0,
+      sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
+    }));
+    const plan = readyPlan(prompt, `将 ${ranges.length} 个素材片段添加到时间线`, [{
+      id: nextCommandId(),
+      type: 'create_clips_from_ranges',
+      payload: { mediaId: '', ranges, targetTrackId: 'track_video_main', appendToTimeline: true },
+      reason: `将 ${ranges.length} 个素材片段添加到时间线`,
+      requiresConfirmation: true,
+      createdAt: new Date().toISOString(),
+    }], []);
+    addTrace(plan.id, 'planner', `media assembly: ${ranges.length} media ranges`);
+    return plan;
   }
 
   const allPlannerSegments = flattenSegments(ctx);
@@ -462,6 +526,116 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
     };
     addTrace(plan.id, 'planner', 'phase4 generated title and summary suggestions');
     return plan;
+  }
+
+  // Style-based planning (抖音风格, 电影感, vlog, etc.)
+  const detectedStyle = Object.entries(STYLE_KEYWORDS).find(([, keywords]) => includesAny(lower, keywords));
+  if (detectedStyle) {
+    const [styleId] = detectedStyle;
+    const hints = STYLE_ACTION_HINTS[styleId] ?? STYLE_ACTION_HINTS.douyin;
+    const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
+    if (!ctx.hasMedia || mediaItems.length === 0) {
+      return clarification('请先导入可用的视频素材，再按风格生成剪辑方案。');
+    }
+    const ranges = mediaItems.map((item) => ({
+      mediaId: item.id,
+      sourceIn: 0,
+      sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
+    }));
+    const plan = readyPlan(prompt, hints.summary, [{
+      id: nextCommandId(),
+      type: 'create_clips_from_ranges',
+      payload: {
+        mediaId: '',
+        ranges,
+        targetTrackId: 'track_video_main',
+        appendToTimeline: true,
+      },
+      reason: `风格剪辑: ${styleId}`,
+      requiresConfirmation: true,
+      createdAt: new Date().toISOString(),
+    }], hints.warnings);
+    addTrace(plan.id, 'planner', `style-based plan: ${styleId}, ${ranges.length} media ranges`);
+    return plan;
+  }
+
+  // Action-based planning (高光, 精华, 去掉废话, 压缩, etc.)
+  const detectedAction = Object.entries(ACTION_KEYWORDS).find(([, keywords]) => includesAny(lower, keywords));
+  if (detectedAction) {
+    const [actionId] = detectedAction;
+    switch (actionId) {
+      case 'highlight': {
+        if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+        if (allPlannerSegments.length === 0) return clarification('请先转写素材，再提取高光片段。');
+        const highlightKeywords = ['重点', '亮点', '关键', '核心', '推荐', '最好', '精彩', '高光'];
+        const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, highlightKeywords) || segment.text.length >= 20);
+        if (matches.length === 0) return clarification('没有找到明显的高光片段，你可以手动选择需要的句子。');
+        const plan = createRoughCutPlan(prompt, 'keyword', '高光', matches, true, ['高光提取基于关键词和句长，可能不完全准确，请预览后确认。']);
+        addTrace(plan.id, 'planner', `action highlight, ${matches.length} segments`);
+        return plan;
+      }
+      case 'remove_filler': {
+        if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+        if (allPlannerSegments.length === 0) return clarification('请先转写素材，再筛选废话候选。');
+        const matches = allPlannerSegments.filter((segment) => isFillerCandidate(segment.text));
+        if (matches.length === 0) return clarification('没有找到明显废话候选。你可以手动选择需要删除的句子。');
+        const plan = createRoughCutPlan(prompt, 'filler_candidate', FILLER_WORDS.join(' / '), matches, false, ['这些只是文本规则识别出的候选片段，不会自动删除。请预览后再决定是否加入时间线或手动删除。']);
+        addTrace(plan.id, 'planner', `action remove_filler, ${matches.length} segments`);
+        return plan;
+      }
+      case 'compress': {
+        if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+        if (allPlannerSegments.length === 0) return clarification('请先转写素材，再进行压缩。');
+        const keyword = quotedText(prompt) || '重点';
+        const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, TOPIC_KEYWORDS.highlight) || segment.text.length >= 15);
+        if (matches.length === 0) return clarification('没有找到可压缩的核心内容。');
+        const plan = createRoughCutPlan(prompt, 'keyword', keyword, matches, true, ['压缩模式仅保留较长或关键句子，可能遗漏细节。']);
+        addTrace(plan.id, 'planner', `action compress, ${matches.length} segments`);
+        return plan;
+      }
+      case 'reorder': {
+        if (!ctx.selectedSegments || ctx.selectedSegments.length === 0) return clarification('请先在文本区选中要重排的片段。');
+        const ids = ctx.selectedSegments.map(s => s.segmentId);
+        const plan = readyPlan(prompt, `重排 ${ids.length} 个片段的顺序`, [{
+          id: nextCommandId(), type: 'create_clip_from_transcript',
+          payload: { mediaId: '', transcriptSegmentIds: ids, targetTrackId: 'track_video_main', appendToTimeline: true, sortOrder: 'time' },
+          reason: `重排 ${ids.length} 个片段`,
+          requiresConfirmation: true, createdAt: new Date().toISOString(),
+        }], ['当前按文本出现顺序重排，如需自定义顺序请手动调整。']);
+        addTrace(plan.id, 'planner', `action reorder, ${ids.length} segments`);
+        return plan;
+      }
+      case 'add_subtitles': {
+        if (!ctx.hasMedia) return clarification('请先导入视频素材。');
+        if (allPlannerSegments.length === 0) return clarification('请先转写素材，再添加字幕。');
+        const plan = readyPlan(prompt, '为转写文本生成字幕轨道', [{
+          id: nextCommandId(), type: 'create_clip_from_transcript',
+          payload: { mediaId: '', transcriptSegmentIds: allPlannerSegments.map(s => s.id), targetTrackId: 'track_subtitle_main', appendToTimeline: true },
+          reason: '根据转写文本生成字幕',
+          requiresConfirmation: true, createdAt: new Date().toISOString(),
+        }], ['字幕基于转写文本自动生成，可能需要手动校对。']);
+        addTrace(plan.id, 'planner', `action add_subtitles, ${allPlannerSegments.length} segments`);
+        return plan;
+      }
+      case 'generate_title': {
+        if (allPlannerSegments.length === 0) return clarification('请先转写素材或生成粗剪后，再生成标题建议。');
+        const previewText = allPlannerSegments.slice(0, 6).map((segment) => segment.text).join(' ');
+        const firstTopic = allPlannerSegments.find((segment) => segment.text.length >= 6)?.text.slice(0, 16) || ctx.projectName || '视频';
+        const summaryText = previewText.length > 80 ? `${previewText.slice(0, 80)}...` : previewText;
+        const plan: AiCommandPlan = {
+          id: nextPlanId(), status: 'ready', userPrompt: prompt, summary: '生成标题建议',
+          commands: [], warnings: ['标题建议仅供参考，不会写入项目文件。'], risks: [],
+          requiresConfirmation: false,
+          generatedText: {
+            titles: [`${firstTopic}：快速看懂核心流程`, `新手也能完成的${ctx.projectName || '视频'}剪辑思路`, `3 分钟梳理：${firstTopic}`],
+            summary: summaryText,
+          },
+          createdAt: new Date().toISOString(),
+        };
+        addTrace(plan.id, 'planner', `action generate_title`);
+        return plan;
+      }
+    }
   }
 
   // fallback

@@ -74,7 +74,41 @@ ${TOOL_SCHEMAS_PROMPT}
 6. 完成所有操作后，输出【COMPLETE】标记
 7. 不要输出Markdown，不要输出代码块标记，只输出纯文本和JSON
 8. 如果用户要求"粗剪""按主题选片"，优先使用timeline.addClip工具
-9. generate_title和generate_coverCopy的结果通过思考文本返回`;
+9. generate_title和generate_coverCopy的结果通过思考文本返回
+
+## 示例
+
+用户: "帮我把这几个素材剪成抖音风格的舞蹈视频"
+→ 提取精彩片段，压缩到15-60秒，快节奏剪辑
+→ 工具调用: smart.extractHighlights + smart.compressDuration + export.video
+
+用户: "去掉所有停顿和废话，加上字幕"
+→ 移除静音/填充词，生成字幕
+→ 工具调用: smart.removeFillerWords + generate.subtitles
+
+用户: "这个教程太长了，帮我精简一下"
+→ 压缩时长，保持核心内容
+→ 工具调用: smart.compressDuration
+
+用户: "把最精彩的30秒挑出来做成预告片"
+→ 提取高光片段，压缩到30秒
+→ 工具调用: smart.extractHighlights + smart.compressDuration
+
+用户: "帮我剪成电影感的大片"
+→ 筛选有质感的片段，建议慢镜头和调色
+→ 工具调用: smart.extractHighlights + ask.clarification(确认风格细节)
+
+用户: "给视频加上字幕"
+→ 根据转写文本生成字幕轨道
+→ 工具调用: generate.subtitles
+
+用户: "把搞笑的部分挑出来"
+→ 提取包含搞笑关键词的片段
+→ 工具调用: smart.extractHighlights(criteria: funny)
+
+用户: "压缩到1分钟以内"
+→ 保留核心片段，压缩总时长
+→ 工具调用: smart.compressDuration(targetDuration: 60)`;
 
 export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
   const allSegments = ctx.transcripts.flat();
@@ -112,7 +146,23 @@ export function buildLlmPrompt(userPrompt: string, ctx: PlannerContext) {
     `用户指令: ${userPrompt}`,
   ].join('\n');
 
-  return { systemPrompt: SYSTEM_PROMPT, userPrompt: userPromptBuilt };
+  let visualContext = '';
+  if (ctx.visualSummaries?.length) {
+    visualContext = '\n\n## 视觉上下文\n';
+    for (const vs of ctx.visualSummaries) {
+      visualContext += `\n### ${vs.mediaId}\n`;
+      visualContext += `整体描述: ${vs.overallDescription}\n`;
+      visualContext += `主要元素: ${vs.dominantElements.join(', ')}\n`;
+      visualContext += `关键帧:\n`;
+      for (const f of vs.frames) {
+        visualContext += `  - ${f.timestamp}s: ${f.description} [${f.tags.join(', ')}]\n`;
+      }
+    }
+  }
+
+  const finalUserPrompt = visualContext ? userPromptBuilt + visualContext : userPromptBuilt;
+
+  return { systemPrompt: SYSTEM_PROMPT, userPrompt: finalUserPrompt };
 }
 
 const REPAIR_SYSTEM_PROMPT = `你之前输出的格式无法解析。请严格按照以下格式输出：
