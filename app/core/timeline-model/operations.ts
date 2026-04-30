@@ -279,19 +279,26 @@ export function batchMoveClips(timeline: Timeline, input: BatchMoveClipsInput): 
   const before = cloneTimeline(timeline);
   const timeline2 = cloneTimeline(timeline);
 
-  const track = findTrack(timeline2, input.trackId);
-  if (!track) throw new Error(`Track not found: ${input.trackId}`);
-
-  if (track.locked) {
-    throw new Error(`Track ${input.trackId} is locked`);
+  const clipTrackPairs: Array<{ clip: Clip; track: Track }> = [];
+  for (const track of timeline2.tracks) {
+    for (const clip of track.clips) {
+      if (input.clipIds.includes(clip.id)) {
+        clipTrackPairs.push({ clip, track });
+      }
+    }
   }
 
-  const targetClips = track.clips.filter(c => input.clipIds.includes(c.id));
-  if (targetClips.length === 0) {
+  if (clipTrackPairs.length === 0) {
     throw new Error(`No matching clips found for batch move`);
   }
 
-  for (const clip of targetClips) {
+  for (const { track } of clipTrackPairs) {
+    if (track.locked) {
+      throw new Error(`Track ${track.id} is locked`);
+    }
+  }
+
+  for (const { clip } of clipTrackPairs) {
     const duration = clip.timelineOut - clip.timelineIn;
     clip.timelineIn = Math.max(0, clip.timelineIn + input.delta);
     clip.timelineOut = clip.timelineIn + duration;

@@ -832,7 +832,7 @@ export default function TimelinePanel() {
         if (interaction.mode === 'move') {
           const delta = interaction.currentTimelineIn - interaction.startTimelineIn;
           if (interaction.selectedClipIds.length > 1) {
-            const result = batchMoveClips(tl, { clipIds: interaction.selectedClipIds, trackId: interaction.trackId, delta });
+            const result = batchMoveClips(tl, { clipIds: interaction.selectedClipIds, delta });
             applyTimelinePatch(result.patch);
           } else {
             const result = moveClip(tl, { clipId: interaction.clipId, timelineIn: interaction.currentTimelineIn });

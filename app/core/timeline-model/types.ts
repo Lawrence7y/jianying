@@ -160,7 +160,6 @@ export interface MoveClipInput {
 
 export interface BatchMoveClipsInput {
   clipIds: string[];
-  trackId: string;
   delta: number; // offset in seconds (positive = move right, negative = move left)
 }
 
