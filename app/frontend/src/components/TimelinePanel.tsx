@@ -94,7 +94,71 @@ function getClipTooltip(clip: Clip, media: MediaAsset[]): string {
   const source = media.find((m) => m.id === clip.mediaId);
   const fileName = source ? source.name : '未知素材';
   const timeRange = `${clip.sourceIn.toFixed(1)}s - ${clip.sourceOut.toFixed(1)}s`;
-  return `${fileName}\n时间: ${timeRange}\n${clip.name || ''}`;
+  let text = `${fileName}\n时间: ${timeRange}\n${clip.name || ''}`;
+  if (clip.metadata?.transition) {
+    const t = clip.metadata.transition as { type?: string; duration?: number };
+    const typeLabel = { cut: '硬切', fade: '淡入淡出', dissolve: '叠化', wipe: '擦除', zoom: '缩放' }[t.type || ''] || t.type;
+    text += `\n转场: ${typeLabel || '自动'}${t.duration ? ` (${t.duration.toFixed(1)}s)` : ''}`;
+  }
+  return text;
+}
+
+function drawTransitionMarker(ctx: CanvasRenderingContext2D, cx: number, cy: number, cw: number, th: number, transitionType: string | undefined) {
+  if (!transitionType || transitionType === 'cut') return;
+  const iconSize = Math.min(16, th - 12);
+  const iconX = cx + 2;
+  const iconY = cy + (th - iconSize) / 2;
+  ctx.save();
+  if (transitionType === 'fade') {
+    const grad = ctx.createLinearGradient(iconX, iconY, iconX + iconSize, iconY);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.8)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(iconX, iconY, iconSize, iconSize);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(iconX, iconY, iconSize, iconSize);
+  } else if (transitionType === 'dissolve') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < iconSize; i += 3) {
+      ctx.beginPath();
+      ctx.moveTo(iconX + i, iconY);
+      ctx.lineTo(iconX, iconY + i);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    for (let i = 0; i < iconSize; i += 3) {
+      ctx.beginPath();
+      ctx.moveTo(iconX + iconSize - i, iconY + iconSize);
+      ctx.lineTo(iconX + iconSize, iconY + iconSize - i);
+      ctx.stroke();
+    }
+  } else if (transitionType === 'wipe') {
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath();
+    ctx.moveTo(iconX, iconY + iconSize);
+    ctx.lineTo(iconX + iconSize, iconY);
+    ctx.lineTo(iconX + iconSize, iconY + iconSize);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(iconX, iconY, iconSize, iconSize);
+  } else if (transitionType === 'zoom') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = 1.5;
+    const r = iconSize / 2 - 2;
+    ctx.beginPath();
+    ctx.arc(iconX + iconSize / 2, iconY + iconSize / 2, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(iconX + iconSize / 2 + r * 0.7, iconY + iconSize / 2 + r * 0.7);
+    ctx.lineTo(iconX + iconSize - 1, iconY + iconSize - 1);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 interface SnapCandidate {
@@ -507,6 +571,12 @@ export default function TimelinePanel() {
             }
           }
         }
+
+        if (clip.metadata?.transition) {
+          const t = clip.metadata.transition as { type?: string; duration?: number };
+          drawTransitionMarker(ctx, cx, y + 4, cw, th - 8, t.type);
+        }
+
         ctx.restore();
       }
 
