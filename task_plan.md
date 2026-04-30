@@ -103,3 +103,15 @@
 - [completed] ���û�����ܹ����򣺶� provider ͨ���Ӿ�����ܹ��������ǵ� provider �ػ�
 - [in_progress] �����ʽ����ĵ�����ȷ��֡���Ӿ�ժҪ�����á����桢���˺Ͳ��Ա߽�
 - [pending] �ȴ��û�ȷ������ĵ����ٽ���ʵ�ּƻ��� TDD ���
+
+## Session 2026-04-29: AI Agent Test Interface Revision
+
+### Scope
+- [completed] Read `AIEdit_Agent_Test_Interface_Implementation.md` and compare it with the existing AI debug interface.
+- [completed] Add a RED/GREEN verification script for the expected gated AI test interface.
+- [completed] Replace the unconditional `/ai-debug` relay with gated `ai-test` IPC and localhost routes.
+- [completed] Implement isolated test workspace, demo project, mock transcript, selection, timeline compile, dry-run export, diagnostics, and regression suites.
+- [completed] Verify disabled gate, enabled regression smoke, renderer build, Electron typecheck, and adjacent AI/preview regression scripts.
+- [completed] Add and run `test.runFeatureChecklist` for the user's P0/P1/P2/AI-agent tool checklist.
+- [completed] Record batch result: 15 passed, 2 failed (`template.apply`, `style.transfer` still TODO/no actual project mutation).
+- [completed] Repair failed checklist items and rerun batch test: 17 passed, 0 failed, 0 warnings.

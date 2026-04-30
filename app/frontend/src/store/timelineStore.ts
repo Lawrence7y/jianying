@@ -36,6 +36,10 @@ interface TimelineUIState {
 
   addMarker: (time: number) => void;
   removeMarker: (markerId: string) => void;
+
+  toggleTrackLocked: (trackId: string) => void;
+  toggleTrackHidden: (trackId: string) => void;
+  toggleTrackMuted: (trackId: string) => void;
 }
 
 export const useTimelineStore = create<TimelineUIState>((set, get) => ({
@@ -125,5 +129,59 @@ export const useTimelineStore = create<TimelineUIState>((set, get) => ({
 
     timeline.markers = timeline.markers.filter(m => m.id !== markerId);
     ps.markDirty();
+  },
+
+  toggleTrackLocked: (trackId: string) => {
+    const ps = useProjectStore.getState();
+    const tl = ps.getTimeline();
+    if (!tl) return;
+    const before = JSON.parse(JSON.stringify(tl));
+    const track = tl.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    track.locked = !track.locked;
+    const patch: import('@core/timeline-model').TimelinePatch = {
+      id: `patch_toggle_locked_${Date.now()}`,
+      description: `${track.locked ? '锁定' : '解锁'}轨道 ${track.name}`,
+      before,
+      after: JSON.parse(JSON.stringify(tl)),
+      createdAt: new Date().toISOString(),
+    };
+    ps.applyPatch(patch);
+  },
+
+  toggleTrackHidden: (trackId: string) => {
+    const ps = useProjectStore.getState();
+    const tl = ps.getTimeline();
+    if (!tl) return;
+    const before = JSON.parse(JSON.stringify(tl));
+    const track = tl.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    track.visible = !track.visible;
+    const patch: import('@core/timeline-model').TimelinePatch = {
+      id: `patch_toggle_hidden_${Date.now()}`,
+      description: `${track.visible ? '显示' : '隐藏'}轨道 ${track.name}`,
+      before,
+      after: JSON.parse(JSON.stringify(tl)),
+      createdAt: new Date().toISOString(),
+    };
+    ps.applyPatch(patch);
+  },
+
+  toggleTrackMuted: (trackId: string) => {
+    const ps = useProjectStore.getState();
+    const tl = ps.getTimeline();
+    if (!tl) return;
+    const before = JSON.parse(JSON.stringify(tl));
+    const track = tl.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    track.muted = !track.muted;
+    const patch: import('@core/timeline-model').TimelinePatch = {
+      id: `patch_toggle_muted_${Date.now()}`,
+      description: `${track.muted ? '静音' : '取消静音'}轨道 ${track.name}`,
+      before,
+      after: JSON.parse(JSON.stringify(tl)),
+      createdAt: new Date().toISOString(),
+    };
+    ps.applyPatch(patch);
   },
 }));

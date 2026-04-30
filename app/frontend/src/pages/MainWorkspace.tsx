@@ -11,14 +11,14 @@ export default function MainWorkspace() {
     <div className="workspace">
       {/* 3-Panel: Media(+Text) | Preview | AI Chat (Jianying style) */}
       <div className="workspace-panels">
-        <div className="workspace-panel-col" style={{ gap: 8 }}>
+        <div className="workspace-panel-col workspace-panel-col--source" style={{ gap: 8 }}>
           <MediaPanel />
           <TextPanel />
         </div>
-        <div className="workspace-panel-col">
+        <div className="workspace-panel-col workspace-panel-col--preview">
           <PreviewPanel />
         </div>
-        <div className="workspace-panel-col">
+        <div className="workspace-panel-col workspace-panel-col--ai">
           <AIChatPanel />
         </div>
       </div>

@@ -15,6 +15,10 @@ export * from './tools/exportActionTools';
 export * from './tools/smartEditActionTools';
 export * from './tools/generateActionTools';
 export * from './tools/askActionTools';
+export * from './tools/timelineMarkerTools';
+export * from './tools/templateTools';
+export * from './tools/sceneTools';
+export * from './tools/styleTools';
 
 // Registration function
 import { toolRegistry } from './toolRegistry';
@@ -67,6 +71,24 @@ import {
   generateCoverCopyTool,
 } from './tools/generateActionTools';
 import { askClarificationTool } from './tools/askActionTools';
+import {
+  timelineAddMarkerTool,
+  timelineRemoveMarkerTool,
+  timelineGetMarkersTool,
+} from './tools/timelineMarkerTools';
+import {
+  templateGetListTool,
+  templateApplyTool,
+  templateSaveTool,
+} from './tools/templateTools';
+import {
+  sceneDetectTool,
+  sceneDetectAndMarkTool,
+} from './tools/sceneTools';
+import {
+  styleAnalyzeTool,
+  styleTransferTool,
+} from './tools/styleTools';
 
 export function registerAllTools(): void {
   // Timeline tools
@@ -119,4 +141,22 @@ export function registerAllTools(): void {
 
   // Ask clarification tool (Phase 1)
   toolRegistry.register(askClarificationTool);
+
+  // Timeline marker tools (Phase 2)
+  toolRegistry.register(timelineAddMarkerTool);
+  toolRegistry.register(timelineRemoveMarkerTool);
+  toolRegistry.register(timelineGetMarkersTool);
+
+  // Template tools (Phase 2)
+  toolRegistry.register(templateGetListTool);
+  toolRegistry.register(templateApplyTool);
+  toolRegistry.register(templateSaveTool);
+
+  // Scene detection tools (Phase 2)
+  toolRegistry.register(sceneDetectTool);
+  toolRegistry.register(sceneDetectAndMarkTool);
+
+  // Style transfer tools (Phase 2)
+  toolRegistry.register(styleAnalyzeTool);
+  toolRegistry.register(styleTransferTool);
 }

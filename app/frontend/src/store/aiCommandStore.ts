@@ -21,6 +21,9 @@ import type { TimelinePatch } from '@core/timeline-model';
 import type { SelectedSegment } from '@core/project-model/projectTypes';
 import { createAgentBridge } from '@core/agent-tools';
 import type { ToolActions } from '@core/agent-tools';
+import { generateVisualSummary, isVisionModel } from '@core/visual-summarizer';
+import type { VisualSummary } from '@core/visual-summarizer';
+import { getKeyframes } from '../services/backendClient';
 
 // Phase 2: Agent循环状态
 export interface AgentRound {
@@ -84,6 +87,44 @@ interface AiCommandStoreState {
   stopAgentLoop: () => void;
   addAgentRound: (round: AgentRound) => void;
   clearAgentHistory: () => void;
+}
+
+async function fetchVisualSummaries(): Promise<VisualSummary[]> {
+  try {
+    const settings = useSettingsStore.getState();
+    const activeConfig = settings.integration.llmConfigs.find((c) => c.active);
+    if (!activeConfig) return [];
+
+    const model = activeConfig.model || settings.integration.llmModel;
+    if (!isVisionModel(model)) return [];
+
+    const ps = useProjectStore.getState();
+    const mediaItems = ps.projectFile?.media ?? [];
+    const videoMedia = mediaItems.filter((m) => m.type === 'video' && m.path);
+    if (videoMedia.length === 0) return [];
+
+    const apiKey = (settings as any).llm?.apiKey || (window as any).electronAPI?.getLlmApiKey?.() || '';
+    if (!apiKey) return [];
+
+    const summaries: VisualSummary[] = [];
+    for (const media of videoMedia.slice(0, 2)) {
+      try {
+        const keyframes = await getKeyframes(media.path!, 4);
+        if (keyframes.frames.length === 0) continue;
+        const summary = await generateVisualSummary(keyframes, media.id, {
+          apiKey,
+          baseUrl: activeConfig.baseUrl,
+          model,
+        });
+        summaries.push(summary);
+      } catch {
+        // Graceful fallback - skip this media
+      }
+    }
+    return summaries;
+  } catch {
+    return [];
+  }
 }
 
 function buildContext(): PlannerContext {
@@ -179,6 +220,11 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
     try {
       const ctx = buildContext();
       if (useLLM) {
+        // Generate visual summaries (non-blocking, graceful fallback)
+        const visualSummaries = await fetchVisualSummaries();
+        if (visualSummaries.length > 0) {
+          ctx.visualSummaries = visualSummaries;
+        }
         // Phase 2: 启动Agent循环
         get().startAgentLoop();
         const aiSettings = useSettingsStore.getState().ai;

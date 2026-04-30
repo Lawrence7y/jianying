@@ -63,3 +63,72 @@
 - **Test 2 (Code Existence):** ✅ all 3 files verified — toast.ts, exportService.ts, TaskIndicator.tsx
 - **Test 3 (Functionality):** ✅ all 6 checklist items pass — showToast callable, export toasts (success/error), TaskIndicator export progress, async non-blocking export
 - Committed as `9b8137b`: "feat(export): complete background export with toast notifications"
+
+## Session: 2026-04-29 AI Agent Test Interface Revision
+- Loaded available Superpowers workflow docs (`using-superpowers`, `planning-with-files`, `brainstorming`, `test-driven-development`, `verification-before-completion`).
+- Attempted to locate the required `execution-memory-engine-skills` skill; no matching skill file was found in the current local skill locations.
+- Read existing planning files and the uploaded `AIEdit_Agent_Test_Interface_Implementation.md`.
+- Found current AI debug implementation: `app/core/agent-tools/*` registry/bridge plus an unconditional Electron `127.0.0.1:8911 /ai-debug` HTTP relay in `app/frontend/electron/main.ts`.
+- Current finding: existing AI debug relay is useful as a prior attempt, but must be reshaped around the uploaded document's safety gates, test workspace, structured commands, diagnostics, and regression suites.
+- Wrote implementation plan to `docs/superpowers/plans/2026-04-29-ai-agent-test-interface.md`.
+- Added RED verification script `app/frontend/scripts/verify-ai-test-interface.mjs`; it initially failed on missing `electron/ai-test` modules.
+- Implemented gated AI test modules under `app/frontend/electron/ai-test`: types, workspace guard/redaction, test asset registry, demo project factory, assertions, report builder, service, router, and localhost HTTP server.
+- Replaced the old unconditional `/ai-debug` HTTP relay with dev/test-only `/ai-test/*` startup plus `AI_TEST_API_ENABLED=true` execution gating. Removed the renderer/preload `ai-debug:execute` bridge.
+- Verification passed: `npm.cmd run verify:ai-test-interface`, disabled-gate smoke, enabled basic/all regression smoke, `npm.cmd run build:electron`, `npm.cmd run build:renderer`, `npm.cmd run verify:ai-phase4`, `npm.cmd run verify:preview-ux-phase5`, and `npx.cmd tsc -p electron/tsconfig.json --noEmit`.
+- Extended the AI test interface with `test.runFeatureChecklist` for the user's P0/P1/P2/tool checklist.
+- RED check first failed as expected because `test.runFeatureChecklist` did not exist.
+- Ran the batch checklist through `executeAiTestCommand({ type: 'test.runFeatureChecklist' })` with `AI_TEST_API_ENABLED=true`.
+- Batch result: 15 passed, 2 failed. Failures are `template.apply` and `style.transfer`, both registered but still TODO/no project-state mutation.
+- Re-ran `npm.cmd run verify:ai-test-interface`, `npm.cmd run build:electron`, `npm.cmd run build:renderer`, and `npx.cmd tsc -p electron/tsconfig.json --noEmit` after the checklist command.
+- Repaired failed checklist items: `template.apply` now mutates the current project/template settings; `style.transfer` and `StyleTransferDialog` now persist style application records and clip metadata instead of stopping at TODO.
+- Strengthened the checklist so `template.apply` requires project-store/settings writes and `style.transfer` requires persisted analysis/project-state writes.
+- Post-repair verification: `test.runFeatureChecklist` returned 17/17 pass with zero warnings/errors. Also reran `npm.cmd run verify:ai-test-interface`, `npm.cmd run build:renderer`, `npm.cmd run build:electron`, `npm.cmd run verify:ai-phase4`, `npm.cmd run verify:preview-ux-phase5`, and `npx.cmd tsc -p electron/tsconfig.json --noEmit`.
+
+## Session: 2026-04-29 UI Layout Polish
+- User selected layout optimization items 1, 2, 3, 4, 7, 9, and 10.
+- Confirmed implementation scope: low-risk UI layout polish for the main workspace, AI test bench, timeline marker lane, preview controls, workflow dialogs, flatter panels, and shared empty/loading/error states.
+- Wrote implementation plan at `docs/superpowers/plans/2026-04-29-ui-layout-polish.md`.
+- Added RED/GREEN verification script `npm.cmd run verify:ui-layout-polish`; initial run failed on missing named workspace columns, then passed after UI layout changes.
+- Implemented `/ai-test` browser test bench with summary metrics, tool list, command composer, and result/log column while keeping existing gated JSON routes.
+- Polished workspace layout, preview controls, timeline marker lane, template/scene/style dialogs, flatter panels, and shared empty/loading/error states.
+- Verification passed: `npm.cmd run verify:ui-layout-polish`, `npm.cmd run verify:ai-test-interface`, `npm.cmd run verify:preview-ux-phase5`, `npm.cmd run build:renderer`, `npm.cmd run build:electron`, and `test.runFeatureChecklist` with 17 passed / 0 failed / 0 warnings.
+
+## Session: 2026-04-30 Startup Mode Optimization
+- User asked to continue optimizing after identifying remaining functional issues.
+- Focused the next optimization on the live white-window startup failure because it was freshly reproduced and high-impact.
+- Added RED verification script `npm.cmd run verify:startup-mode`; it failed first because `main.ts` still used `NODE_ENV=development` to force `localhost:5173`.
+- Changed startup scripts: `dev` now delegates to `start:built`, `start:built` builds and starts Electron, and `dev:electron` explicitly passes `--dev` for hot-renderer mode.
+- Hardened Electron renderer loading: `VITE_DEV_SERVER_URL` / `ELECTRON_RENDERER_URL` / `--dev` choose dev server; otherwise built `dist/index.html` loads. If dev server loading fails, Electron logs and falls back to the built renderer.
+- Verification passed: `npm.cmd run verify:startup-mode`, `npm.cmd run build:electron`, `npm.cmd run verify:preview-ux-phase5`, `npm.cmd run verify:ai-test-interface`, `npm.cmd run verify:ui-layout-polish`, and `npm.cmd run build:renderer`.
+- Runtime verification passed with `NODE_ENV=development` and no Vite server: backend health ok, AI test status enabled, and Electron displayed the welcome page instead of a blank window.
+
+## Session: 2026-04-30 Gap Analysis Implementation (Subagent-Driven)
+
+### Scope
+Executed the 10-item technical gap analysis plan using subagent-driven development with two-stage review (spec compliance + code quality).
+
+### P1: 基础能力闭环
+- **Task 1** (e4758e1, f0a231c): 多选片段批量移动 — `batchMoveClips` cross-track operation, Ctrl+Click multi-select, drag all selected, 16 tests
+- **Task 2** (6c81a08): 吸附/对齐可视化 — snap indicator state, colored dashed lines (blue/green/yellow), 23 tests
+- **Task 3** (3c22c1b): 轨道锁定/隐藏/静音 — toggle actions, canvas icons with hit-testing, `assertTrackNotLocked` in all operations, hidden track 30% opacity
+- **Task 4** (4d90101, 87b2c1a): 字幕烧录导出 — `subtitleSegments` in FFmpegExportPlan, SRT generation with Windows path escaping, FFmpeg subtitles filter, ExportCenter checkbox, 28 tests
+
+### P2: AI 感知增强
+- **Task 5** (b93e36a): 关键帧提取服务 — `/api/media/keyframes` endpoint, ffprobe+ffmpeg extraction, base64 thumbnails, frontend client
+- **Task 6**: Visual Summarizer — vision API integration, `generateVisualSummary()`, `isVisionModel()` detection, PlannerContext injection, graceful fallback, 16 tests
+- **Task 7** (9d6e0b9): 自然语言剪辑增强 — STYLE_KEYWORDS (5 groups), ACTION_KEYWORDS (6 groups), 8 few-shot examples in LLM prompt, 26 tests
+- **Task 8** (014fa57): 风格模仿实际应用 — `applyStyleToTimeline()` adjusts clip durations, style.transfer tool applies changes, preview in dialog
+
+### P3: 产品化打磨
+- **Task 9** (77b6ed4): 分镜检测验证 — confidence threshold slider, "全部标记到时间线" button, scene type labels, summary stats
+- **Task 10** (e387285): 导出场景矩阵 — 10 dry-run test cases (single/multi video, audio, subtitles, Jianying, Chinese paths, empty, 4K), 33 assertions
+- **Task 11** (21d205d): 模板产品化 — TrackConfig/PlatformSpec types, enriched presets with trackStructure/aiPromptPresets/platformSpec, tag badges in UI
+
+### P4: 自动化验证
+- **Task 12** (354d30d): Playwright UI 自动化 — `@playwright/test` installed, e2e/smoke.spec.ts with 2 tests (launch + content), 2/2 passed
+- **Task 13** (b29c5ba): AI 测试截图级检查 — `test.screenshot` command in AI test interface, regression suite integration
+
+### Verification Summary
+- All builds pass: `build:renderer`, `build:electron`
+- All verification scripts pass: `verify:timeline-phase1`, `verify:ai-phase4`, `verify:ai-test-interface`
+- 14 commits total across P1-P4

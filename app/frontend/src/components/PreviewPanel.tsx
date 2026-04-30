@@ -163,6 +163,7 @@ export default function PreviewPanel() {
 
           {/* Footer Controls */}
           <div className="preview-player-footer">
+            <div className="preview-player-controls">
             <div className="preview-player-time">
               <span className="timecode">{formatTimecode(currentTime)}</span>
               <span className="timecode-dim"> / {formatTimecode(duration)}</span>
@@ -196,6 +197,7 @@ export default function PreviewPanel() {
             </button>
             <input type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume}
               onChange={(e) => changeVolume(parseFloat(e.target.value))} style={{ width: 60 }} title="音量" />
+            </div>
 
             <div className="preview-player-actions">
               <button

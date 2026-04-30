@@ -413,7 +413,25 @@ export default function TimelinePanel() {
       ctx.strokeRect(0, y, LABEL_WIDTH, th);
       ctx.fillStyle = '#1a1a2e';
       ctx.font = '11px sans-serif';
-      ctx.fillText(track.name, 8, y + th / 2 + 4);
+      ctx.fillText(track.name, 8, y + th / 2 - 2);
+
+      const iconY = y + th - 16;
+      const iconSize = 14;
+      const iconPad = 2;
+      const showMute = track.type === 'audio' || track.type === 'bgm';
+      const iconStartX = showMute ? 2 : 6;
+
+      ctx.font = '10px sans-serif';
+      ctx.fillStyle = track.locked ? '#e03a3a' : '#9ca3af';
+      ctx.fillText('🔒', iconStartX, iconY + 11);
+
+      ctx.fillStyle = track.visible ? '#6b7280' : '#e03a3a';
+      ctx.fillText('👁', iconStartX + (showMute ? 24 : 28), iconY + 11);
+
+      if (showMute) {
+        ctx.fillStyle = track.muted ? '#e03a3a' : '#6b7280';
+        ctx.fillText('🔇', iconStartX + 48, iconY + 11);
+      }
 
       ctx.fillStyle = '#fafbfc';
       ctx.fillRect(LABEL_WIDTH, y, width - LABEL_WIDTH, th);
@@ -439,6 +457,8 @@ export default function TimelinePanel() {
         }
 
         const thumb = 'mediaId' in clip ? thumbnailCache.current.get(clip.mediaId) : undefined;
+        ctx.save();
+        if (!track.visible) ctx.globalAlpha = 0.3;
         if (thumb && track.type === 'video' && !isMissing && cw > 20) {
           ctx.drawImage(thumb, cx, y + 4, cw, th - 8);
         } else {
@@ -487,6 +507,7 @@ export default function TimelinePanel() {
             }
           }
         }
+        ctx.restore();
       }
 
       y += th;
@@ -707,10 +728,44 @@ export default function TimelinePanel() {
   }, [handleDeleteSelected, handleSplitSelected]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    // Check if click is on the playhead line for drag-to-seek
     const rect = canvasRef.current?.getBoundingClientRect();
     if (rect) {
       const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      if (mouseX < LABEL_WIDTH && mouseY >= RULER_HEIGHT && timeline) {
+        const heightScale = getTrackHeightScale(defaultTrackHeight);
+        const thFn = (type: string) => (BASE_TRACK_HEIGHTS[type] || 40) * heightScale;
+        const trackList = getVisibleTracks(timeline);
+        let y = RULER_HEIGHT;
+        for (const track of trackList) {
+          const th = thFn(track.type);
+          if (mouseY >= y && mouseY < y + th) {
+            const iconY = y + th - 16;
+            const showMute = track.type === 'audio' || track.type === 'bgm';
+            const iconStartX = showMute ? 2 : 6;
+            if (mouseY >= iconY && mouseY < iconY + 14) {
+              if (mouseX >= iconStartX && mouseX < iconStartX + 20) {
+                useTimelineStore.getState().toggleTrackLocked(track.id);
+                return;
+              }
+              const eyeX = iconStartX + (showMute ? 24 : 28);
+              if (mouseX >= eyeX && mouseX < eyeX + 20) {
+                useTimelineStore.getState().toggleTrackHidden(track.id);
+                return;
+              }
+              if (showMute && mouseX >= iconStartX + 48 && mouseX < iconStartX + 68) {
+                useTimelineStore.getState().toggleTrackMuted(track.id);
+                return;
+              }
+            }
+            break;
+          }
+          y += th;
+        }
+        return;
+      }
+
       const px = LABEL_WIDTH + playhead * zoom;
       if (Math.abs(mouseX - px) <= 8) {
         isDraggingPlayhead.current = true;
@@ -751,6 +806,9 @@ export default function TimelinePanel() {
       setSelectedClipIds([hit.clip.id]);
     }
 
+    const hitTrack = timeline?.tracks.find(t => t.id === hit.trackId);
+    if (hitTrack?.locked) return;
+
     if (hit.edge !== 'body' && 'sourceIn' in hit.clip && 'sourceOut' in hit.clip) {
       setInteraction({
         mode: hit.edge === 'left' ? 'trim-left' : 'trim-right',
@@ -788,7 +846,7 @@ export default function TimelinePanel() {
       });
       if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
     }
-  }, [findClipAtMouse, setSelectedClip, selectedClipIds]);
+  }, [findClipAtMouse, setSelectedClip, selectedClipIds, defaultTrackHeight, getVisibleTracks, timeline, zoom, playhead]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();

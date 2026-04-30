@@ -6,6 +6,8 @@ import { logMain } from './logger';
 import { startBackend, stopBackend } from './backendStarter';
 import { exportDiagnosticReport } from './diagnosticExporter';
 import type { DiagnosticExportContext } from './diagnosticExporter';
+import { registerAiTestIpcHandlers } from './ai-test/aiTestRouter';
+import { startAiTestHttpServer, stopAiTestHttpServer } from './ai-test/aiTestHttpServer';
 // ─── Inline Jianying Error Diagnostics (was in core/exporters/jianying/errorDiagnostics.ts) ──
 
 interface JianyingErrorAnalysis {
@@ -87,6 +89,60 @@ interface StageResult {
 let mainWindow: BrowserWindow | null = null;
 let projectDirty = false;
 
+function isDevelopmentLikeMode(): boolean {
+  return process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test' || process.argv.includes('--dev');
+}
+
+function getRendererDevServerUrl(): string | null {
+  if (process.env.VITE_DEV_SERVER_URL) return process.env.VITE_DEV_SERVER_URL;
+  if (process.env.ELECTRON_RENDERER_URL) return process.env.ELECTRON_RENDERER_URL;
+  if (process.argv.includes('--dev')) return 'http://localhost:5173';
+  return null;
+}
+
+function getBuiltRendererPath(): string {
+  return path.join(__dirname, '..', 'dist', 'index.html');
+}
+
+function loadBuiltRenderer(window: BrowserWindow): void {
+  const builtRendererPath = getBuiltRendererPath();
+  logMain(`Renderer: loading built renderer ${builtRendererPath}`);
+  window.loadFile(builtRendererPath).catch((error) => {
+    logMain(`Renderer: failed to load built renderer: ${error instanceof Error ? error.message : String(error)}`);
+  });
+}
+
+function loadRenderer(window: BrowserWindow): void {
+  const devServerUrl = getRendererDevServerUrl();
+  if (!devServerUrl) {
+    loadBuiltRenderer(window);
+    return;
+  }
+
+  let fallbackStarted = false;
+  const fallbackToBuiltRenderer = (reason: string) => {
+    if (fallbackStarted) return;
+    fallbackStarted = true;
+    logMain(`Renderer: dev server unavailable (${reason}); loading built renderer`);
+    loadBuiltRenderer(window);
+  };
+
+  window.webContents.once('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    if (validatedURL === devServerUrl || validatedURL.startsWith(devServerUrl)) {
+      fallbackToBuiltRenderer(`${errorCode} ${errorDescription}`);
+    }
+  });
+
+  logMain(`Renderer: loading dev server ${devServerUrl}`);
+  window.loadURL(devServerUrl).catch((error) => {
+    fallbackToBuiltRenderer(error instanceof Error ? error.message : String(error));
+  });
+
+  if (process.argv.includes('--dev') || process.env.OPEN_DEVTOOLS === 'true') {
+    window.webContents.openDevTools();
+  }
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -114,12 +170,7 @@ function createWindow(): void {
     });
   });
 
-  if (process.env.NODE_ENV === 'development' || process.argv.includes('--dev')) {
-    mainWindow.loadURL('http://localhost:5173');
-    mainWindow.webContents.openDevTools();
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  }
+  loadRenderer(mainWindow);
 
   mainWindow.on('close', (e) => {
     if (projectDirty) {
@@ -152,6 +203,7 @@ function readStartupPythonPath(): string | undefined {
 
 app.whenReady().then(() => {
   createWindow();
+  registerAiTestIpcHandlers(ipcMain);
   // Init user data directories
   const userData = app.getPath('userData');
   ['config', 'logs', 'cache', 'projects'].forEach((d) => {
@@ -165,6 +217,11 @@ app.whenReady().then(() => {
     const result = startBackend(readStartupPythonPath());
     mainWindow?.webContents.send('backend:status', result);
   }, 1000);
+
+  // ─── AI Agent Test Interface ───────────────────────────────────
+  if (isDevelopmentLikeMode()) {
+    startAiTestHttpServer({ logger: logMain });
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -1115,5 +1172,6 @@ ipcMain.handle('llm:testConnection', async () => {
 // ─── Before Quit Cleanup ─────────────────────────────────────────────
 
 app.on('before-quit', () => {
+  stopAiTestHttpServer();
   stopBackend();
 });

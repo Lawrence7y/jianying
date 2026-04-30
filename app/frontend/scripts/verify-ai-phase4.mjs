@@ -146,6 +146,33 @@ assert.match(
   'style assembly fallback should disclose that beat sync and transitions still need manual polish',
 );
 
+const addAllMediaPrompt = '\u628A\u5BFC\u5165\u7684\u7D20\u6750\u5168\u90E8\u653E\u5230\u65F6\u95F4\u7EBF';
+const addAllMediaPlan = parseUserPrompt(addAllMediaPrompt, plannerContext);
+assert.equal(addAllMediaPlan.status, 'ready');
+assert.equal(addAllMediaPlan.commands.length, 1);
+assert.equal(addAllMediaPlan.commands[0].type, 'create_clips_from_ranges');
+assert.deepEqual(
+  addAllMediaPlan.commands[0].payload.ranges.map((range) => range.mediaId),
+  ['media_a', 'media_b'],
+  'plain "put imported media on the timeline" command should stage video assets directly',
+);
+assert.equal(
+  addAllMediaPlan.commands[0].payload.transcriptSegmentIds,
+  undefined,
+  'media assembly prompts must not emit transcript-based clip commands with empty segment ids',
+);
+
+const dragMaterialsPrompt = '\u5E2E\u6211\u628A\u8FD9\u51E0\u4E2A\u7D20\u6750\u62D6\u5230\u8F68\u9053\u4E0A';
+const dragMaterialsPlan = parseUserPrompt(dragMaterialsPrompt, plannerContext);
+assert.equal(dragMaterialsPlan.status, 'ready');
+assert.equal(dragMaterialsPlan.commands.length, 1);
+assert.equal(dragMaterialsPlan.commands[0].type, 'create_clips_from_ranges');
+assert.deepEqual(
+  dragMaterialsPlan.commands[0].payload.ranges.map((range) => range.mediaId),
+  ['media_a', 'media_b'],
+  'plain "drag these materials to the track" command should stage imported video assets',
+);
+
 const commandContext = {
   projectId: 'proj_ai_phase4',
   timeline: plannerContext.timeline,
