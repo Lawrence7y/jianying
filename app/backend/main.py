@@ -6,7 +6,7 @@ Phase V0.1: 媒体信息、转写、FFmpeg 导出
 import asyncio
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import uvicorn
@@ -15,6 +15,7 @@ from services.media_info_service import get_media_info, extract_thumbnail
 from services.transcribe_service import extract_audio, transcribe_audio, transcribe_local
 from services.ffmpeg_service import create_export_job, run_export, get_job_status, detect_silence, detect_scenes, analyze_video_style
 from services.keyframe_service import extract_keyframes
+from services.beat_service import detect_beats, adapt_bgm
 
 app = FastAPI(title="AI Edit Backend", version="0.3.1")
 executor = ThreadPoolExecutor(max_workers=2)
@@ -72,6 +73,16 @@ class ThumbnailRequest(BaseModel):
 class KeyframeRequest(BaseModel):
     path: str
     max_frames: int = 8
+
+
+class BeatDetectRequest(BaseModel):
+    audio_path: str
+    sensitivity: float = 0.5
+
+
+class BgmAdaptRequest(BaseModel):
+    bgm_path: str
+    target_duration: float
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -181,6 +192,24 @@ async def analyze_style(request: AnalyzeStyleRequest):
         return {"success": False, "error": "分析超时"}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+@app.post("/api/beat-detect")
+async def beat_detect(req: BeatDetectRequest):
+    try:
+        result = detect_beats(req.audio_path, req.sensitivity)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/bgm-adapt")
+async def bgm_adapt(req: BgmAdaptRequest):
+    try:
+        result = adapt_bgm(req.bgm_path, req.target_duration)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 if __name__ == "__main__":
