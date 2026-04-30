@@ -19,6 +19,8 @@ export * from './tools/timelineMarkerTools';
 export * from './tools/templateTools';
 export * from './tools/sceneTools';
 export * from './tools/styleTools';
+export * from './tools/beatSyncTools';
+export * from './tools/beatSyncOperations';
 
 // Registration function
 import { toolRegistry } from './toolRegistry';
@@ -89,6 +91,7 @@ import {
   styleAnalyzeTool,
   styleTransferTool,
 } from './tools/styleTools';
+import { createBeatSyncTools } from './tools/beatSyncTools';
 
 export function registerAllTools(): void {
   // Timeline tools
@@ -159,4 +162,9 @@ export function registerAllTools(): void {
   // Style transfer tools (Phase 2)
   toolRegistry.register(styleAnalyzeTool);
   toolRegistry.register(styleTransferTool);
+
+  // Beat sync tools (Phase 2)
+  for (const tool of createBeatSyncTools()) {
+    toolRegistry.register(tool);
+  }
 }
