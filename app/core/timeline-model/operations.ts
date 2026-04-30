@@ -47,6 +47,13 @@ function findClip(timeline: Timeline, clipId: string): { track: Track; clip: Cli
   return undefined;
 }
 
+function assertTrackNotLocked(timeline: Timeline, trackId: string, operation: string): void {
+  const track = findTrack(timeline, trackId);
+  if (track?.locked) {
+    throw new Error(`Cannot ${operation}: track ${trackId} is locked`);
+  }
+}
+
 function isMediaClip(clip: Clip): clip is MediaClip {
   return clip.type === 'video' || clip.type === 'audio' || clip.type === 'image';
 }
@@ -83,6 +90,7 @@ export function createClip(timeline: Timeline, input: CreateClipInput): { timeli
 
   const track = findTrack(timeline2, input.trackId);
   if (!track) throw new Error(`Track not found: ${input.trackId}`);
+  assertTrackNotLocked(timeline2, input.trackId, 'create clip');
 
   const id = nextClipId();
   const baseOverride = { id, trackId: input.trackId, timelineIn: input.timelineIn };
@@ -140,6 +148,7 @@ export function trimClip(timeline: Timeline, input: TrimClipInput): { timeline: 
 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  assertTrackNotLocked(timeline2, found.track.id, 'trim clip');
 
   if (!isMediaClip(found.clip)) {
     throw new Error(`Invalid trim: clip ${input.clipId} is not a media clip`);
@@ -188,6 +197,7 @@ export function splitClip(timeline: Timeline, input: SplitClipInput): { timeline
 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  assertTrackNotLocked(timeline2, found.track.id, 'split clip');
 
   const original = found.clip;
   if (input.time <= original.timelineIn || input.time >= original.timelineOut) {
@@ -238,6 +248,7 @@ export function moveClip(timeline: Timeline, input: MoveClipInput): { timeline: 
 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  assertTrackNotLocked(timeline2, found.track.id, 'move clip');
 
   const duration = found.clip.timelineOut - found.clip.timelineIn;
   const offset = input.timelineIn - found.clip.timelineIn;
@@ -293,9 +304,7 @@ export function batchMoveClips(timeline: Timeline, input: BatchMoveClipsInput): 
   }
 
   for (const { track } of clipTrackPairs) {
-    if (track.locked) {
-      throw new Error(`Track ${track.id} is locked`);
-    }
+    assertTrackNotLocked(timeline2, track.id, 'batch move clips');
   }
 
   for (const { clip } of clipTrackPairs) {
@@ -326,6 +335,8 @@ export function deleteClip(timeline: Timeline, input: DeleteClipInput): { timeli
   const timeline2 = cloneTimeline(timeline);
 
   for (const track of timeline2.tracks) {
+    const hasClip = track.clips.some((c) => input.clipIds.includes(c.id));
+    if (hasClip) assertTrackNotLocked(timeline2, track.id, 'delete clip');
     track.clips = track.clips.filter((c) => !input.clipIds.includes(c.id));
   }
 
@@ -355,6 +366,7 @@ export function updateSubtitleClip(
 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  assertTrackNotLocked(timeline2, found.track.id, 'update subtitle');
   if (found.clip.type !== 'subtitle') {
     throw new Error(`Clip ${input.clipId} is not a subtitle clip`);
   }
@@ -390,6 +402,7 @@ export function updateAudioClip(
 
   const found = findClip(timeline2, input.clipId);
   if (!found) throw new Error(`Clip not found: ${input.clipId}`);
+  assertTrackNotLocked(timeline2, found.track.id, 'update audio');
   if (found.clip.type !== 'audio') {
     throw new Error(`Clip ${input.clipId} is not an audio clip`);
   }
