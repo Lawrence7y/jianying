@@ -15,11 +15,12 @@ export default function SceneDetectionDialog({ onClose }: SceneDetectionDialogPr
   const [error, setError] = useState<string | null>(null);
   const [generateMarkers, setGenerateMarkers] = useState(true);
   const [autoSplit, setAutoSplit] = useState(false);
+  const [confidenceFilter, setConfidenceFilter] = useState(0.3);
 
   const handleDetect = async () => {
     const ps = useProjectStore.getState();
     const media = ps.projectFile?.media?.[0];
-    
+
     if (!media?.path) {
       setError('没有可用的媒体文件');
       return;
@@ -38,196 +39,174 @@ export default function SceneDetectionDialog({ onClose }: SceneDetectionDialogPr
     }
   };
 
+  const filteredScenes = scenes.filter((s) => s.confidence >= confidenceFilter);
+
+  const sceneSegments = filteredScenes.map((scene, i) => {
+    const start = scene.time;
+    const end = filteredScenes[i + 1]?.time ?? scene.time;
+    return { ...scene, start, end, duration: Math.max(0, end - start) };
+  });
+
+  const totalDuration = sceneSegments.reduce((sum, s) => sum + s.duration, 0);
+
+  const handleMarkAllToTimeline = () => {
+    const timelineStore = useTimelineStore.getState();
+    filteredScenes.forEach((scene) => {
+      timelineStore.addMarker(scene.time);
+    });
+  };
+
   const handleApply = () => {
     const timelineStore = useTimelineStore.getState();
-    
+
     if (generateMarkers) {
-      scenes.forEach(scene => {
+      filteredScenes.forEach((scene) => {
         timelineStore.addMarker(scene.time);
       });
     }
-    
+
     if (autoSplit) {
       // TODO: 实现自动分割逻辑
     }
-    
+
     onClose();
   };
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      zIndex: 1000,
-    }}>
-      <div style={{
-        backgroundColor: '#1e1e1e',
-        borderRadius: '12px',
-        padding: '24px',
-        width: '500px',
-        maxHeight: '80vh',
-        overflow: 'auto',
-      }}>
-        <h2 style={{ margin: '0 0 20px 0', color: '#fff' }}>自动分镜检测</h2>
-        
-        <div style={{ marginBottom: '20px' }}>
-          <h3 style={{ color: '#aaa', margin: '0 0 12px 0' }}>检测设置</h3>
-          
-          <div style={{ marginBottom: '12px' }}>
-            <label style={{ color: '#fff', display: 'block', marginBottom: '4px' }}>
-              灵敏度: {threshold.toFixed(2)}
-            </label>
-            <input
-              type="range"
-              min="0.1"
-              max="0.9"
-              step="0.05"
-              value={threshold}
-              onChange={(e) => setThreshold(parseFloat(e.target.value))}
-              style={{ width: '100%' }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#888', fontSize: '12px' }}>
-              <span>高</span>
-              <span>低</span>
-            </div>
-          </div>
-          
-          <div>
-            <label style={{ color: '#fff', display: 'block', marginBottom: '4px' }}>
-              最小分镜时长: {minDuration.toFixed(1)} 秒
-            </label>
-            <input
-              type="number"
-              min="0.1"
-              max="5"
-              step="0.1"
-              value={minDuration}
-              onChange={(e) => setMinDuration(parseFloat(e.target.value))}
-              style={{
-                width: '100%',
-                padding: '8px',
-                backgroundColor: '#2a2a2a',
-                color: '#fff',
-                border: '1px solid #444',
-                borderRadius: '4px',
-              }}
-            />
-          </div>
+    <div className="modal-overlay workflow-dialog-overlay">
+      <div className="modal workflow-dialog">
+        <div className="modal-header">
+          <h2>自动分镜检测</h2>
+          <button className="btn" onClick={onClose}>关闭</button>
         </div>
 
-        <button
-          onClick={handleDetect}
-          disabled={isDetecting}
-          style={{
-            width: '100%',
-            padding: '12px',
-            backgroundColor: isDetecting ? '#666' : '#3b82f6',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '6px',
-            cursor: isDetecting ? 'not-allowed' : 'pointer',
-            marginBottom: '20px',
-          }}
-        >
-          {isDetecting ? '检测中...' : '开始检测'}
-        </button>
+        <div className="modal-body workflow-dialog-grid">
+          <div className="workflow-dialog-section">
+            <div className="workflow-dialog-section-title">检测设置</div>
 
-        {error && (
-          <div style={{ color: '#ef4444', marginBottom: '20px' }}>
-            {error}
-          </div>
-        )}
+            <label className="workflow-field">
+              <span>灵敏度 {threshold.toFixed(2)}</span>
+              <input
+                type="range"
+                min="0.1"
+                max="0.9"
+                step="0.05"
+                value={threshold}
+                onChange={(event) => setThreshold(parseFloat(event.target.value))}
+              />
+            </label>
 
-        {scenes.length > 0 && (
-          <div style={{ marginBottom: '20px' }}>
-            <h3 style={{ color: '#aaa', margin: '0 0 12px 0' }}>
-              检测结果（找到 {scenes.length} 个分镜点）
-            </h3>
-            <div style={{
-              maxHeight: '200px',
-              overflow: 'auto',
-              backgroundColor: '#2a2a2a',
-              borderRadius: '6px',
-              padding: '12px',
-            }}>
-              {scenes.map((scene, idx) => (
-                <div key={idx} style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '4px 0',
-                  borderBottom: idx < scenes.length - 1 ? '1px solid #444' : 'none',
-                }}>
-                  <span style={{ color: '#fff' }}>
-                    {formatTime(scene.time)}
-                  </span>
-                  <span style={{ color: '#888' }}>
-                    置信度: {(scene.confidence * 100).toFixed(0)}%
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+            <label className="workflow-field">
+              <span>最小分镜时长</span>
+              <input
+                className="input"
+                type="number"
+                min="0.1"
+                max="5"
+                step="0.1"
+                value={minDuration}
+                onChange={(event) => setMinDuration(parseFloat(event.target.value))}
+              />
+            </label>
 
-        {scenes.length > 0 && (
-          <div style={{ marginBottom: '20px' }}>
-            <h3 style={{ color: '#aaa', margin: '0 0 12px 0' }}>结果处理</h3>
-            
-            <label style={{ display: 'flex', alignItems: 'center', color: '#fff', marginBottom: '8px' }}>
+            <button className="btn btn-primary" onClick={handleDetect} disabled={isDetecting}>
+              {isDetecting ? '检测中...' : '开始检测'}
+            </button>
+
+            <div className="workflow-dialog-section-title">结果处理</div>
+            <label className="workflow-checkbox">
               <input
                 type="checkbox"
                 checked={generateMarkers}
-                onChange={(e) => setGenerateMarkers(e.target.checked)}
-                style={{ marginRight: '8px' }}
+                onChange={(event) => setGenerateMarkers(event.target.checked)}
               />
               生成分镜标记
             </label>
-            
-            <label style={{ display: 'flex', alignItems: 'center', color: '#fff' }}>
+            <label className="workflow-checkbox">
               <input
                 type="checkbox"
                 checked={autoSplit}
-                onChange={(e) => setAutoSplit(e.target.checked)}
-                style={{ marginRight: '8px' }}
+                onChange={(event) => setAutoSplit(event.target.checked)}
               />
               自动分割片段
             </label>
           </div>
-        )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-          <button
-            onClick={onClose}
-            style={{
-              padding: '8px 16px',
-              backgroundColor: '#444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-            }}
-          >
-            取消
-          </button>
-          <button
-            onClick={handleApply}
-            disabled={scenes.length === 0}
-            style={{
-              padding: '8px 16px',
-              backgroundColor: scenes.length > 0 ? '#3b82f6' : '#666',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: scenes.length > 0 ? 'pointer' : 'not-allowed',
-            }}
-          >
+          <div className="workflow-dialog-section">
+            <div className="workflow-dialog-section-title">检测结果</div>
+
+            {isDetecting && (
+              <div className="ui-state ui-state-loading">
+                <strong>正在检测分镜点</strong>
+                <span>完成后会在这里显示时间点和置信度。</span>
+              </div>
+            )}
+
+            {error && (
+              <div className="ui-state ui-state-error">
+                <strong>检测失败</strong>
+                <span>{error}</span>
+              </div>
+            )}
+
+            {!isDetecting && !error && scenes.length === 0 && (
+              <div className="ui-state ui-state-empty">
+                <strong>暂无检测结果</strong>
+                <span>调整参数后点击开始检测。</span>
+              </div>
+            )}
+
+            {scenes.length > 0 && (
+              <>
+                <label className="workflow-field">
+                  <span>置信度过滤 ≥ {(confidenceFilter * 100).toFixed(0)}%</span>
+                  <input
+                    type="range"
+                    min="0.3"
+                    max="0.8"
+                    step="0.05"
+                    value={confidenceFilter}
+                    onChange={(e) => setConfidenceFilter(parseFloat(e.target.value))}
+                  />
+                </label>
+
+                <div className="workflow-summary">
+                  <span>共 {filteredScenes.length} 个分镜</span>
+                  <span>总时长 {formatTime(totalDuration)}</span>
+                </div>
+
+                <button className="btn btn-primary" onClick={handleMarkAllToTimeline} disabled={filteredScenes.length === 0}>
+                  全部标记到时间线
+                </button>
+
+                <div className="workflow-result-list">
+                  <div className="workflow-result-row workflow-result-header">
+                    <span>#</span>
+                    <span>起始</span>
+                    <span>结束</span>
+                    <span>时长</span>
+                    <span>置信度</span>
+                    <span>类型</span>
+                  </div>
+                  {sceneSegments.map((seg, index) => (
+                    <div className="workflow-result-row" key={`${seg.time}-${index}`}>
+                      <span>{index + 1}</span>
+                      <span>{formatTime(seg.start)}</span>
+                      <span>{formatTime(seg.end)}</span>
+                      <span>{formatDuration(seg.duration)}</span>
+                      <span>{(seg.confidence * 100).toFixed(0)}%</span>
+                      <span>{sceneTypeLabel(seg.type)}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" onClick={handleApply} disabled={filteredScenes.length === 0}>
             应用
           </button>
         </div>
@@ -240,4 +219,22 @@ function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds >= 60) {
+    const m = Math.floor(seconds / 60);
+    const s = (seconds % 60).toFixed(1);
+    return `${m}m${s}s`;
+  }
+  return `${seconds.toFixed(1)}s`;
+}
+
+function sceneTypeLabel(type: string): string {
+  switch (type) {
+    case 'cut': return '硬切';
+    case 'fade': return '淡变';
+    case 'dissolve': return '叠化';
+    default: return type;
+  }
 }
