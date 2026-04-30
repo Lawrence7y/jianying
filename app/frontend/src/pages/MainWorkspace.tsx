@@ -5,8 +5,6 @@ import TextPanel from '../components/TextPanel';
 import AIChatPanel from '../components/AIChatPanel';
 import TimelinePanel from '../components/TimelinePanel';
 import AiPlanPreview from '../components/AiPlanPreview';
-import BeatSyncPanel from '../components/BeatSyncPanel';
-
 export default function MainWorkspace() {
   return (
     <div className="workspace">
@@ -15,7 +13,6 @@ export default function MainWorkspace() {
         <div className="workspace-panel-col workspace-panel-col--source" style={{ gap: 8 }}>
           <MediaPanel />
           <TextPanel />
-          <BeatSyncPanel />
         </div>
         <div className="workspace-panel-col workspace-panel-col--preview">
           <PreviewPanel />
