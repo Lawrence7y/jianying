@@ -59,7 +59,7 @@ def _generate_srt(subtitle_segments: list, srt_path: str):
         for i, seg in enumerate(subtitle_segments, 1):
             start = _seconds_to_srt_time(seg['startTime'])
             end = _seconds_to_srt_time(seg['endTime'])
-            text = seg.get('text', '').replace('\n', '\n')
+            text = seg.get('text', '').replace('\n', '\\N')
             f.write(f"{i}\n{start} --> {end}\n{text}\n\n")
 
 
