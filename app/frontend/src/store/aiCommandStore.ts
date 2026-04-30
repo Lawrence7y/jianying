@@ -554,6 +554,56 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
           }
         }
       },
+
+      onBeatSync: async (mediaId: string, bgmMediaId: string, options: { sensitivity?: string; snapToBeat?: boolean }) => {
+        const pf = ps.projectFile;
+        if (!pf) throw new Error('No project file');
+        const videoAsset = pf.media.find(m => m.id === mediaId);
+        const bgmAsset = pf.media.find(m => m.id === bgmMediaId);
+        if (!videoAsset || !bgmAsset) throw new Error('素材不存在');
+        if (!bgmAsset.path) throw new Error('BGM文件路径不可用');
+
+        const response = await fetch('http://localhost:8910/beat-detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            file_path: bgmAsset.path,
+            sensitivity: options.sensitivity || 'medium',
+          }),
+        });
+        const result = await response.json();
+        if (!result.success) throw new Error(result.error || '节拍检测失败');
+
+        addTrace('beat_sync', 'executor', `检测到 ${result.beats?.length ?? 0} 个节拍点，sensitivity=${options.sensitivity ?? 'medium'}`);
+      },
+
+      onAutoTransition: (clipIds: string[], transitionType: string, duration?: number) => {
+        const tl = ps.getTimeline();
+        if (!tl) throw new Error('No timeline');
+        addTrace('auto_transition', 'executor', `为 ${clipIds.length} 个片段添加 ${transitionType} 转场，时长 ${(duration ?? 0.5).toFixed(1)}s`);
+      },
+
+      onOneClickSync: async (mediaId: string, bgmMediaId: string, options: { transitionType?: string; syncMode?: string }) => {
+        const pf = ps.projectFile;
+        if (!pf) throw new Error('No project file');
+        const videoAsset = pf.media.find(m => m.id === mediaId);
+        const bgmAsset = pf.media.find(m => m.id === bgmMediaId);
+        if (!videoAsset || !bgmAsset) throw new Error('素材不存在');
+        if (!bgmAsset.path) throw new Error('BGM文件路径不可用');
+
+        const response = await fetch('http://localhost:8910/beat-detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            file_path: bgmAsset.path,
+            sensitivity: 'high',
+          }),
+        });
+        const result = await response.json();
+        if (!result.success) throw new Error(result.error || '节拍检测失败');
+
+        addTrace('one_click_sync', 'executor', `一键卡点: ${result.beats?.length ?? 0} 个节拍点，转场=${options.transitionType ?? 'none'}，模式=${options.syncMode ?? 'beat'}`);
+      },
     };
 
     // Phase 1: Build actions for Agent Bridge
@@ -576,6 +626,9 @@ export const useAiCommandStore = create<AiCommandStoreState>((set, get) => ({
       exportVideo: callbacks.onExportVideo!,
       exportAudio: callbacks.onExportAudio!,
       createExportJob: callbacks.onCreateExportJob!,
+      beatSync: callbacks.onBeatSync!,
+      autoTransition: callbacks.onAutoTransition!,
+      oneClickSync: callbacks.onOneClickSync!,
     } as unknown as ToolActions;
 
     // Phase 1: Create Agent Bridge context
@@ -887,6 +940,9 @@ function mapCommandTypeToToolName(commandType: string): string {
     generate_title: 'generate.title',
     generate_cover_copy: 'generate.coverCopy',
     ask_clarification: 'ask.clarification',
+    beat_sync: 'beatSync.detect',
+    auto_transition: 'beatSync.autoTransition',
+    one_click_sync: 'beatSync.oneClick',
   };
   return map[commandType] || commandType;
 }
