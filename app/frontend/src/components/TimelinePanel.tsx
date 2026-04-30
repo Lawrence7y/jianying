@@ -11,7 +11,7 @@ import {
   sourceOutForRightTrim,
   type TrimBoundsInput,
 } from './timeline/timelineEditMath';
-import { clipAtTime, createClip, deleteClip, moveClip, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
+import { clipAtTime, createClip, deleteClip, moveClip, batchMoveClips, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
 import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
 import SceneDetectionDialog from './SceneDetectionDialog';
@@ -34,7 +34,9 @@ const TRACK_COLORS: Record<string, string> = {
 };
 
 const LABEL_WIDTH = 80;
-const RULER_HEIGHT = 24;
+const MARKER_LANE_HEIGHT = 18;
+const TIME_RULER_HEIGHT = 24;
+const RULER_HEIGHT = MARKER_LANE_HEIGHT + TIME_RULER_HEIGHT;
 
 type TimelineInteractionMode = 'move' | 'trim-left' | 'trim-right';
 
@@ -51,6 +53,7 @@ interface InteractionState {
   currentTimelineIn: number;
   currentTimelineOut: number;
   duration: number;
+  selectedClipIds: string[]; // all clips selected at drag start
 }
 
 interface TimelineHit {
@@ -196,6 +199,7 @@ export default function TimelinePanel() {
 
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
   const [interaction, setInteraction] = useState<InteractionState | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const isDraggingPlayhead = useRef(false);
 
   const media = projectFile?.media ?? [];
@@ -323,8 +327,23 @@ export default function TimelinePanel() {
 
     ctx.clearRect(0, 0, width, height);
 
+    ctx.fillStyle = '#f3f4f6';
+    ctx.fillRect(0, 0, LABEL_WIDTH, RULER_HEIGHT);
+    ctx.fillStyle = '#4b5563';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('Markers', 8, MARKER_LANE_HEIGHT - 5);
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.fillRect(LABEL_WIDTH, 0, width - LABEL_WIDTH, MARKER_LANE_HEIGHT);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(LABEL_WIDTH, MARKER_LANE_HEIGHT);
+    ctx.lineTo(width, MARKER_LANE_HEIGHT);
+    ctx.stroke();
+
     ctx.fillStyle = '#f8f9fa';
-    ctx.fillRect(LABEL_WIDTH, 0, width - LABEL_WIDTH, RULER_HEIGHT);
+    ctx.fillRect(LABEL_WIDTH, MARKER_LANE_HEIGHT, width - LABEL_WIDTH, TIME_RULER_HEIGHT);
     ctx.strokeStyle = '#e5e7eb';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -393,7 +412,7 @@ export default function TimelinePanel() {
         ctx.lineWidth = isMissing ? 2 : 1;
         ctx.strokeRect(cx, y + 4, cw, th - 8);
 
-        if (clip.id === selectedClipId) {
+        if (clip.id === selectedClipId || selectedClipIds.includes(clip.id)) {
           ctx.save();
           ctx.strokeStyle = '#00d5ff';
           ctx.lineWidth = 2;
@@ -434,12 +453,19 @@ export default function TimelinePanel() {
     }
 
     if (interaction) {
-      const ghostX = LABEL_WIDTH + interaction.currentTimelineIn * zoom;
-      const ghostW = (interaction.currentTimelineOut - interaction.currentTimelineIn) * zoom;
+      // Find all clips that are being dragged
+      const draggedClipIds = new Set(interaction.selectedClipIds);
+      const delta = interaction.currentTimelineIn - interaction.startTimelineIn;
+
       let gy = RULER_HEIGHT;
       for (const track of trackList) {
         const th = trackHeight(track.type);
-        if (track.id === interaction.trackId) {
+        for (const clip of track.clips) {
+          if (!draggedClipIds.has(clip.id)) continue;
+          const ghostIn = clip.timelineIn + delta;
+          const ghostOut = clip.timelineOut + delta;
+          const ghostX = LABEL_WIDTH + ghostIn * zoom;
+          const ghostW = (ghostOut - ghostIn) * zoom;
           ctx.setLineDash([4, 4]);
           ctx.strokeStyle = '#E60012';
           ctx.lineWidth = 2;
@@ -447,7 +473,6 @@ export default function TimelinePanel() {
           ctx.setLineDash([]);
           ctx.fillStyle = 'rgba(230, 0, 18, 0.15)';
           ctx.fillRect(ghostX, gy + 4, ghostW, th - 8);
-          break;
         }
         gy += th;
       }
@@ -468,6 +493,7 @@ export default function TimelinePanel() {
     media,
     interaction,
     selectedClipId,
+    selectedClipIds,
     thumbnailVersion,
     defaultTrackHeight,
     getVisibleTracks,
@@ -544,18 +570,19 @@ export default function TimelinePanel() {
   }, []);
 
   const handleDeleteSelected = useCallback(() => {
-    const clipId = useTimelineStore.getState().selectedClipId;
-    if (!clipId) return;
+    const ids = selectedClipIds.length > 0 ? selectedClipIds : (useTimelineStore.getState().selectedClipId ? [useTimelineStore.getState().selectedClipId!] : []);
+    if (ids.length === 0) return;
     const tl = useProjectStore.getState().getTimeline();
     if (!tl) return;
     try {
-      const result = deleteClip(tl, { clipIds: [clipId] });
+      const result = deleteClip(tl, { clipIds: ids });
       applyTimelinePatch(result.patch);
       useTimelineStore.getState().setSelectedClip(null);
+      setSelectedClipIds([]);
     } catch (e) {
       console.error('Delete clip failed', e);
     }
-  }, [applyTimelinePatch]);
+  }, [applyTimelinePatch, selectedClipIds]);
 
   const handleSplitSelected = useCallback(() => {
     const clipId = useTimelineStore.getState().selectedClipId;
@@ -638,10 +665,32 @@ export default function TimelinePanel() {
     suppressNextClickRef.current = false;
     if (!hit) {
       setSelectedClip(null);
+      setSelectedClipIds([]);
       return;
     }
 
-    setSelectedClip(hit.clip.id);
+    // Ctrl+Click: toggle multi-select
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedClipIds(prev => {
+        if (prev.includes(hit.clip.id)) {
+          const next = prev.filter(id => id !== hit.clip.id);
+          setSelectedClip(next.length > 0 ? next[next.length - 1] : null);
+          return next;
+        } else {
+          setSelectedClip(hit.clip.id);
+          return [...prev, hit.clip.id];
+        }
+      });
+      return;
+    }
+
+    // Regular click: if clicking on already-selected clip in multi-select, keep multi-select for drag
+    const isPartOfMultiSelect = selectedClipIds.includes(hit.clip.id) && selectedClipIds.length > 1;
+
+    if (!isPartOfMultiSelect) {
+      setSelectedClip(hit.clip.id);
+      setSelectedClipIds([hit.clip.id]);
+    }
 
     if (hit.edge !== 'body' && 'sourceIn' in hit.clip && 'sourceOut' in hit.clip) {
       setInteraction({
@@ -657,12 +706,14 @@ export default function TimelinePanel() {
         currentTimelineIn: hit.clip.timelineIn,
         currentTimelineOut: hit.clip.timelineOut,
         duration: hit.clip.timelineOut - hit.clip.timelineIn,
+        selectedClipIds: [hit.clip.id],
       });
       if (canvasRef.current) canvasRef.current.style.cursor = hit.edge === 'left' ? 'w-resize' : 'e-resize';
       return;
     }
 
     if (hit.edge === 'body') {
+      const idsToMove = isPartOfMultiSelect ? selectedClipIds : [hit.clip.id];
       setInteraction({
         mode: 'move',
         clipId: hit.clip.id,
@@ -674,10 +725,11 @@ export default function TimelinePanel() {
         currentTimelineIn: hit.clip.timelineIn,
         currentTimelineOut: hit.clip.timelineOut,
         duration: hit.clip.timelineOut - hit.clip.timelineIn,
+        selectedClipIds: idsToMove,
       });
       if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
     }
-  }, [findClipAtMouse, setSelectedClip]);
+  }, [findClipAtMouse, setSelectedClip, selectedClipIds]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -778,8 +830,14 @@ export default function TimelinePanel() {
     if (tl) {
       try {
         if (interaction.mode === 'move') {
-          const result = moveClip(tl, { clipId: interaction.clipId, timelineIn: interaction.currentTimelineIn });
-          applyTimelinePatch(result.patch);
+          const delta = interaction.currentTimelineIn - interaction.startTimelineIn;
+          if (interaction.selectedClipIds.length > 1) {
+            const result = batchMoveClips(tl, { clipIds: interaction.selectedClipIds, trackId: interaction.trackId, delta });
+            applyTimelinePatch(result.patch);
+          } else {
+            const result = moveClip(tl, { clipId: interaction.clipId, timelineIn: interaction.currentTimelineIn });
+            applyTimelinePatch(result.patch);
+          }
         } else if (interaction.mode === 'trim-left') {
           const bounds = trimBoundsFromInteraction(interaction);
           const result = trimClip(tl, {
@@ -830,7 +888,7 @@ export default function TimelinePanel() {
     const mouseY = e.clientY - rect.top;
 
     // Click on ruler area → add/remove marker
-    if (mouseY >= 0 && mouseY < RULER_HEIGHT && mouseX >= LABEL_WIDTH) {
+    if (mouseY >= MARKER_LANE_HEIGHT && mouseY < RULER_HEIGHT && mouseX >= LABEL_WIDTH) {
       const time = Math.max(0, (mouseX - LABEL_WIDTH + scrollLeft) / zoom);
       const tl = useTimelineStore.getState().getTimeline();
       const existing = tl?.markers?.find((m: any) => Math.abs(m.time - time) < 0.1);
@@ -928,7 +986,7 @@ export default function TimelinePanel() {
           <button className="btn" onClick={handleUndoTimeline} disabled={!canUndoTimeline}>撤销</button>
           <button className="btn" onClick={handleRedoTimeline} disabled={!canRedoTimeline}>重做</button>
           <button className="btn" onClick={handleSplitSelected} disabled={!selectedClipId}>分割</button>
-          <button className="btn" onClick={handleDeleteSelected} disabled={!selectedClipId}>删除</button>
+          <button className="btn" onClick={handleDeleteSelected} disabled={!selectedClipId && selectedClipIds.length === 0}>删除</button>
           <button className="btn" onClick={handleZoomOut}>-</button>
           <input
             className="input"
@@ -1045,7 +1103,7 @@ export default function TimelinePanel() {
           </div>
         )}
         {totalClips === 0 ? (
-          <div className="timeline-placeholder" style={{ position: 'relative' }}>
+          <div className="timeline-placeholder timeline-empty-state ui-state ui-state-empty" style={{ position: 'relative' }}>
             <p>视频轨 | 音频轨 | 字幕轨 | BGM 轨</p>
             <p className="panel-placeholder" style={{ marginTop: 8 }}>拖拽素材到此处或点击"加到视频轨"按钮</p>
             <div
@@ -1160,24 +1218,18 @@ export default function TimelinePanel() {
               onWheel={handleWheel}
             />
             {timeline?.markers && timeline.markers.length > 0 && (
-              <div style={{ position: 'absolute', top: 0, left: 0, width: canvasMinWidth, height: RULER_HEIGHT, pointerEvents: 'none' }}>
+              <div className="timeline-marker-overlay" style={{ width: canvasMinWidth, height: RULER_HEIGHT }}>
                 {timeline.markers.map((marker) => {
                   const x = LABEL_WIDTH + marker.time * zoom - scrollLeft;
                   if (x < LABEL_WIDTH - 12 || x > canvasMinWidth + 12) return null;
                   return (
                     <div
                       key={marker.id}
+                      className="timeline-marker-diamond"
                       style={{
-                        position: 'absolute',
                         left: x - 6,
-                        top: RULER_HEIGHT - 16,
-                        width: 12,
-                        height: 12,
                         backgroundColor: marker.color || '#eab308',
                         transform: 'rotate(45deg)',
-                        cursor: 'pointer',
-                        pointerEvents: 'auto',
-                        zIndex: 10,
                       }}
                       title={formatRuler(marker.time)}
                       onClick={(e) => {

@@ -158,6 +158,12 @@ export interface MoveClipInput {
   snap?: boolean;
 }
 
+export interface BatchMoveClipsInput {
+  clipIds: string[];
+  trackId: string;
+  delta: number; // offset in seconds (positive = move right, negative = move left)
+}
+
 export interface DeleteClipInput {
   clipIds: string[];
   ripple?: boolean;

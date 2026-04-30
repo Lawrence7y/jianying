@@ -9,6 +9,7 @@ import type {
   TrimClipInput,
   SplitClipInput,
   MoveClipInput,
+  BatchMoveClipsInput,
   DeleteClipInput,
   UpdateSubtitleClipInput,
   UpdateAudioClipInput,
@@ -264,6 +265,45 @@ export function moveClip(timeline: Timeline, input: MoveClipInput): { timeline: 
   const patch: TimelinePatch = {
     id: nextPatchId(),
     description: `移动片段 ${input.clipId} 到 ${input.timelineIn}s`,
+    before,
+    after: cloneTimeline(timeline2),
+    createdAt: new Date().toISOString(),
+  };
+
+  return { timeline: timeline2, patch };
+}
+
+// ─── batchMoveClips ────────────────────────────────────────────────
+
+export function batchMoveClips(timeline: Timeline, input: BatchMoveClipsInput): { timeline: Timeline; patch: TimelinePatch } {
+  const before = cloneTimeline(timeline);
+  const timeline2 = cloneTimeline(timeline);
+
+  const track = findTrack(timeline2, input.trackId);
+  if (!track) throw new Error(`Track not found: ${input.trackId}`);
+
+  if (track.locked) {
+    throw new Error(`Track ${input.trackId} is locked`);
+  }
+
+  const targetClips = track.clips.filter(c => input.clipIds.includes(c.id));
+  if (targetClips.length === 0) {
+    throw new Error(`No matching clips found for batch move`);
+  }
+
+  for (const clip of targetClips) {
+    const duration = clip.timelineOut - clip.timelineIn;
+    clip.timelineIn = Math.max(0, clip.timelineIn + input.delta);
+    clip.timelineOut = clip.timelineIn + duration;
+  }
+
+  timeline2.version += 1;
+  timeline2.updatedAt = new Date().toISOString();
+  recalcDuration(timeline2);
+
+  const patch: TimelinePatch = {
+    id: nextPatchId(),
+    description: `批量移动 ${input.clipIds.length} 个片段`,
     before,
     after: cloneTimeline(timeline2),
     createdAt: new Date().toISOString(),

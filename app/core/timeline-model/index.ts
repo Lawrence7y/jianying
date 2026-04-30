@@ -17,6 +17,7 @@ export type {
   TrimClipInput,
   SplitClipInput,
   MoveClipInput,
+  BatchMoveClipsInput,
   DeleteClipInput,
   UpdateSubtitleClipInput,
   UpdateAudioClipInput,
@@ -25,7 +26,7 @@ export type {
 } from './types';
 
 export { defaultTracks } from './types';
-export { createClip, trimClip, splitClip, moveClip, deleteClip, updateSubtitleClip, updateAudioClip, reorderClips } from './operations';
+export { createClip, trimClip, splitClip, moveClip, batchMoveClips, deleteClip, updateSubtitleClip, updateAudioClip, reorderClips } from './operations';
 export { validateTimeline } from './validator';
 export { createUndoRedoState, pushPatch, undo, redo, canUndo, canRedo } from './undoRedo';
 export type { UndoRedoState } from './undoRedo';
