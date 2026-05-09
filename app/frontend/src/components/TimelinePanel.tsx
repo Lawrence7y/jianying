@@ -14,8 +14,7 @@ import {
 import { clipAtTime, createClip, deleteClip, moveClip, batchMoveClips, splitClip, trimClip, updateAudioClip, updateSubtitleClip } from '@core/timeline-model';
 import type { Clip, MediaClip, SubtitleClip, Timeline, TimelinePatch } from '@core/timeline-model';
 import type { MediaAsset } from '@core/project-model';
-import SceneDetectionDialog from './SceneDetectionDialog';
-import StyleTransferDialog from './StyleTransferDialog';
+import { useAiCommandStore } from '../store/aiCommandStore';
 
 const BASE_TRACK_HEIGHTS: Record<string, number> = {
   video: 56,
@@ -285,8 +284,8 @@ export default function TimelinePanel() {
   const containerRef = useRef<HTMLDivElement>(null);
   const suppressNextClickRef = useRef(false);
   const [scrollLeft, setScrollLeft] = useState(0);
-  const [showSceneDetection, setShowSceneDetection] = useState(false);
-  const [showStyleTransfer, setShowStyleTransfer] = useState(false);
+  const aiSetPrompt = useAiCommandStore((s) => s.setPrompt);
+  const aiParseAndPlan = useAiCommandStore((s) => s.parseAndPlan);
   const timeline = useTimelineStore((s) => s.getTimeline());
   const playhead = useTimelineStore((s) => s.playhead);
   const zoom = useTimelineStore((s) => s.zoom);
@@ -615,15 +614,35 @@ export default function TimelinePanel() {
         'playhead': '#22c55e',
         'marker': '#eab308',
       };
+      const SNAP_LABELS: Record<SnapType, string> = {
+        'clip-edge': '对齐',
+        'playhead': '播放头',
+        'marker': '标记',
+      };
       const snapX = LABEL_WIDTH + snapIndicator.position * zoom;
+      const snapColor = SNAP_COLORS[snapIndicator.type];
       ctx.save();
-      ctx.strokeStyle = SNAP_COLORS[snapIndicator.type];
+      // Glow effect
+      ctx.shadowColor = snapColor;
+      ctx.shadowBlur = 6;
+      ctx.strokeStyle = snapColor;
       ctx.lineWidth = 2;
-      ctx.setLineDash([4, 3]);
+      ctx.setLineDash([]);
       ctx.beginPath();
       ctx.moveTo(snapX, RULER_HEIGHT);
       ctx.lineTo(snapX, height);
       ctx.stroke();
+      ctx.shadowBlur = 0;
+      // Label badge
+      const label = SNAP_LABELS[snapIndicator.type];
+      ctx.font = '10px sans-serif';
+      const textW = ctx.measureText(label).width + 8;
+      ctx.fillStyle = snapColor;
+      ctx.fillRect(snapX - textW / 2, RULER_HEIGHT, textW, 16);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, snapX, RULER_HEIGHT + 8);
       ctx.restore();
     }
 
@@ -1215,9 +1234,9 @@ export default function TimelinePanel() {
           />
           <button className="btn" onClick={handleZoomIn}>+</button>
           <button className="btn" onClick={handleZoomReset}>重置</button>
-          <button 
-            className="btn" 
-            onClick={() => setShowSceneDetection(true)}
+          <button
+            className="btn"
+            onClick={() => { aiSetPrompt('把素材放到时间线上'); aiParseAndPlan(); }}
             style={{
               padding: '4px 8px',
               backgroundColor: '#444',
@@ -1228,26 +1247,56 @@ export default function TimelinePanel() {
               fontSize: '12px',
             }}
           >
-            分镜检测
-          </button>
-          <button 
-            className="btn" 
-            onClick={() => setShowStyleTransfer(true)}
-            style={{
-              padding: '4px 8px',
-              backgroundColor: '#444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontSize: '12px',
-            }}
-          >
-            风格模仿
+            放时间线
           </button>
         </div>
       </div>
       <div className="panel-body" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {/* ─── Context Toolbar: shown when a clip is selected ─────────────── */}
+        {selectedClipId && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px',
+            borderBottom: '1px solid var(--color-border)',
+            background: '#1e293b', flexShrink: 0,
+          }}>
+            <span style={{ fontSize: 11, color: '#94a3b8', marginRight: 4 }}>已选中片段</span>
+            <button
+              className="btn"
+              style={{ fontSize: 11, padding: '2px 8px' }}
+              onClick={handleSplitSelected}
+              title="在播放头处分割 (S)"
+            >✂ 分割</button>
+            <button
+              className="btn"
+              style={{ fontSize: 11, padding: '2px 8px', color: '#f87171', borderColor: '#f87171' }}
+              onClick={handleDeleteSelected}
+              title="删除选中片段 (Del)"
+            >🗑 删除</button>
+            {/* Audio clip: quick mute toggle */}
+            {selectedAudioClip && (
+              <button
+                className="btn"
+                style={{ fontSize: 11, padding: '2px 8px', background: selectedAudioClip.disabled ? '#fef2f2' : undefined }}
+                onClick={() => {
+                  const tl = useProjectStore.getState().getTimeline();
+                  if (!tl || !selectedAudioClip) return;
+                  try {
+                    const result = updateAudioClip(tl, { clipId: selectedAudioClip.id, disabled: !selectedAudioClip.disabled });
+                    applyTimelinePatch(result.patch);
+                  } catch (e) { console.error(e); }
+                }}
+                title="快速静音切换"
+              >{selectedAudioClip.disabled ? '🔇 已静音' : '🔊 静音'}</button>
+            )}
+            <span style={{ flex: 1 }} />
+            <button
+              className="btn"
+              style={{ fontSize: 11, padding: '2px 8px', color: '#94a3b8' }}
+              onClick={() => { setSelectedClip(null); setSelectedClipIds([]); }}
+              title="取消选中 (Esc)"
+            >✕ 取消</button>
+          </div>
+        )}
         {selectedSubtitleClip && (
           <div style={{ padding: 8, borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -1478,12 +1527,6 @@ export default function TimelinePanel() {
           </div>
         )}
       </div>
-      {showSceneDetection && (
-        <SceneDetectionDialog onClose={() => setShowSceneDetection(false)} />
-      )}
-      {showStyleTransfer && (
-        <StyleTransferDialog onClose={() => setShowStyleTransfer(false)} />
-      )}
     </div>
   );
 }

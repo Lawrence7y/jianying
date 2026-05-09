@@ -4,6 +4,10 @@ dist/
 out/
 *.exe
 .worktrees/
+*.d.ts
+*.d.ts.map
+*.js.map
+.tmp/
 
 # Media / test data
 *.mp4

@@ -2,6 +2,7 @@ import type { AiCommandEnvelope, AiCommandPlan, AiCommandPlanStatus } from './co
 import type { Timeline, MediaClip } from '../timeline-model/types';
 import type { TranscriptSegment, SelectedSegment } from '../project-model/projectTypes';
 import type { VisualSummary } from '../visual-summarizer';
+import type { CandidateSegment } from '../visual-summarizer/candidateTypes';
 import { addTrace } from './commandTrace';
 
 export interface CommandPlannerProvider {
@@ -32,9 +33,23 @@ export interface PlannerContext {
   selectedSegments?: SelectedSegment[];
   crossMediaCount?: number;
   // V0.8: media list for LLM clip creation
-  media?: Array<{ id: string; name: string; type: string; duration?: number }>;
+  media?: Array<{
+    id: string;
+    name: string;
+    type: string;
+    duration?: number;
+    path?: string;
+    fingerprint?: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+  }>;
   // V0.9: visual summaries for vision-capable LLMs
   visualSummaries?: VisualSummary[];
+  candidateSegments?: CandidateSegment[];
+  // V1.0: retrieved execution memory injected before the user prompt
+  executionMemoryBrief?: string;
+  retrievedMemoryIds?: string[];
 }
 
 function nextPlanId(): string { return `plan_${Date.now().toString(36)}`; }
@@ -45,67 +60,12 @@ type PlannerSegment = TranscriptSegment & {
   segmentIndex: number;
 };
 
-const TOPIC_KEYWORDS: Record<string, string[]> = {
-  intro: ['开头', '大家好', '介绍', '今天', '欢迎', '安装'],
-  summary: ['总结', '最后', '结论', '回顾', '总之'],
-  price: ['价格', '费用', '成本', '多少钱', '报价', '元'],
-  tutorial: ['步骤', '第一步', '第二步', '教程', '安装', '打开', '导入'],
-  problem: ['问题', '痛点', '困难', '失败', '报错', '不能'],
-  highlight: ['重点', '亮点', '关键', '核心', '推荐', '最好'],
-};
-
-const TOPIC_ALIASES: Record<string, string> = {
-  开头: 'intro',
-  intro: 'intro',
-  结论: 'summary',
-  总结: 'summary',
-  价格: 'price',
-  cost: 'price',
-  教程: 'tutorial',
-  tutorial: 'tutorial',
-  问题: 'problem',
-  亮点: 'highlight',
-  highlight: 'highlight',
-};
-
-const STYLE_KEYWORDS: Record<string, string[]> = {
-  douyin: ['抖音', '卡点', '节奏感', '短平快', '爆款'],
-  cinematic: ['电影感', '大片', '慢镜头', '大气', '质感'],
-  vlog: ['vlog', '日常', '生活', '轻松', '温馨'],
-  tutorial: ['教程', '教学', '步骤', '讲解', '干货'],
-  funny: ['搞笑', '沙雕', '鬼畜', '魔性', '整活'],
-};
-
 const ACTION_KEYWORDS: Record<string, string[]> = {
   highlight: ['高光', '精彩', '亮点', '最好看的', '精华'],
-  remove_filler: ['去掉', '删除', '剪掉', '废话', '停顿', '空白'],
+  remove_filler: ['去掉', '剪掉', '停顿', '空白'],
   compress: ['压缩', '缩短', '精简', '太长了', '冗长'],
   reorder: ['重排', '调整顺序', '先', '后', '顺序'],
   add_subtitles: ['加字幕', '加标题', '加文字'],
-  generate_title: ['起标题', '取名字', '标题'],
-};
-
-const STYLE_ACTION_HINTS: Record<string, { summary: string; warnings: string[] }> = {
-  douyin: {
-    summary: '提取精彩片段，压缩到15-60秒，快节奏剪辑',
-    warnings: ['当前只会生成基础串接草案，不会自动卡点或配BGM；如需更强节奏感，请补充音乐或时长要求。'],
-  },
-  cinematic: {
-    summary: '筛选有电影质感的片段，建议添加慢镜头和调色',
-    warnings: ['自动慢镜头和调色为建议项，需手动在剪辑软件中应用。'],
-  },
-  vlog: {
-    summary: '选取日常温馨片段，轻松节奏排列',
-    warnings: ['当前仅按文本语义筛选，不会自动配乐或加转场。'],
-  },
-  tutorial: {
-    summary: '去除废话和停顿，保留核心教学步骤，建议加字幕',
-    warnings: ['填充词检测基于文本规则，可能误判，请预览后确认。'],
-  },
-  funny: {
-    summary: '提取搞笑/魔性片段，快节奏拼接',
-    warnings: ['搞笑片段筛选基于关键词，效果取决于素材内容质量。'],
-  },
 };
 
 const FILLER_WORDS = ['嗯', '啊', '呃', '然后', '就是', '那个', '这个', '其实'];
@@ -114,6 +74,11 @@ const STRONG_FILLER_STARTERS = ['嗯', '啊', '呃', '然后', '就是', '那个
 const BEAT_SYNC_KEYWORDS = ['卡点', '踩点', '对齐节拍', '节奏剪辑', '一键卡点'];
 const BGM_KEYWORDS = ['配乐', '配BGM', '加背景音乐', '背景音乐'];
 const TRANSITION_KEYWORDS = ['加转场', '转场效果', '过渡效果'];
+const SCENE_DETAIL_PRESETS = {
+  coarse: { threshold: 0.40, minDuration: 0.45 },
+  medium: { threshold: 0.34, minDuration: 0.28 },
+  fine: { threshold: 0.27, minDuration: 0.18 },
+} as const;
 
 function flattenSegments(ctx: PlannerContext): PlannerSegment[] {
   return ctx.transcripts.flatMap((segments, transcriptIndex) =>
@@ -136,20 +101,13 @@ function isFillerCandidate(text: string): boolean {
   return hitCount >= 2 || STRONG_FILLER_STARTERS.some((word) => trimmed.startsWith(word));
 }
 
-function inferTopic(prompt: string): [string, string[]] | null {
-  for (const [alias, topic] of Object.entries(TOPIC_ALIASES)) {
-    if (prompt.includes(alias)) return [topic, TOPIC_KEYWORDS[topic]];
-  }
-  return null;
-}
-
 function selectedSourceCount(matches: PlannerSegment[]): number {
   return new Set(matches.map((segment) => segment.transcriptIndex)).size;
 }
 
 function createRoughCutPlan(
   prompt: string,
-  criteria: 'keyword' | 'topic' | 'filler_candidate',
+  criteria: 'keyword' | 'filler_candidate',
   query: string,
   matches: PlannerSegment[],
   appendToTimeline: boolean,
@@ -188,25 +146,55 @@ function createRoughCutPlan(
   };
 }
 
-function isShortVideoStylePrompt(lower: string): boolean {
-  const mentionsEditing = lower.includes('\u526A\u8F91') || lower.includes('\u505A\u6210') || lower.includes('\u751F\u6210');
-  const mentionsStyle = lower.includes('\u6296\u97F3') || lower.includes('\u77ED\u89C6\u9891') || lower.includes('\u821E\u8E48\u89C6\u9891') || lower.includes('\u5361\u70B9');
-  return mentionsEditing && mentionsStyle;
+function getTimelineAssemblyMediaItems(ctx: PlannerContext) {
+  return (ctx.media ?? []).filter((item) => item.type !== 'subtitle');
 }
 
-function createShortVideoAssemblyPlan(prompt: string, ctx: PlannerContext): AiCommandPlan {
-  const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
-  if (!ctx.hasMedia || mediaItems.length === 0) {
-    return clarification('请先导入可用的视频素材，再生成短视频草案。');
-  }
-
-  const ranges = mediaItems.map((item) => ({
+function getTimelineAssemblyRange(item: NonNullable<PlannerContext['media']>[number]) {
+  const fallbackDuration = item.type === 'audio' ? 10 : item.type === 'image' ? 5 : 4;
+  const duration = typeof item.duration === 'number' && item.duration > 0
+    ? item.duration
+    : fallbackDuration;
+  return {
     mediaId: item.id,
     sourceIn: 0,
-    sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
-  }));
+    sourceOut: duration,
+  };
+}
 
-  const plan = readyPlan(prompt, `先按短视频节奏拼接 ${ranges.length} 个素材片段，生成抖音风格舞蹈视频草案`, [{
+export function isMaterialAssemblyPrompt(prompt: string): boolean {
+  const lower = prompt.toLowerCase().trim();
+  const mentionsMedia = lower.includes('素材') || lower.includes('素材区') || lower.includes('导入');
+  const mentionsTimeline = lower.includes('时间线') || lower.includes('轨道');
+  const mentionsPlacement = lower.includes('拖') || lower.includes('放') || lower.includes('加到') || lower.includes('拖到轨道');
+  return mentionsMedia && mentionsTimeline && mentionsPlacement;
+}
+
+export function isMaterialDraftPrompt(prompt: string): boolean {
+  const lower = prompt.toLowerCase().trim();
+  const mentionsMedia = lower.includes('素材') || lower.includes('导入');
+  const mentionsDraft = lower.includes('草稿') || lower.includes('草案') || lower.includes('初稿');
+  const mentionsPreview = lower.includes('预览') || lower.includes('可预览');
+  const mentionsGenerate = lower.includes('生成') || lower.includes('做一个') || lower.includes('做成') || lower.includes('整理');
+  return mentionsMedia && mentionsGenerate && (mentionsDraft || mentionsPreview);
+}
+
+export function createMaterialAssemblyPlan(prompt: string, ctx: PlannerContext): AiCommandPlan {
+  const mediaItems = getTimelineAssemblyMediaItems(ctx);
+  if (!ctx.hasMedia || mediaItems.length === 0) {
+    return clarification('请先导入可用素材。');
+  }
+
+  const ranges = mediaItems.map(getTimelineAssemblyRange);
+  const audioCount = mediaItems.filter((item) => item.type === 'audio').length;
+  const visualCount = mediaItems.length - audioCount;
+  const warnings = audioCount > 0 ? ['音频素材会随同时间线组装一起加入，并自动落到音频轨道。'] : [];
+  const summaryParts = [
+    `将 ${ranges.length} 个素材添加到时间线`,
+    visualCount > 0 ? `${visualCount} 个视频/图片` : '',
+    audioCount > 0 ? `${audioCount} 个音频` : '',
+  ].filter(Boolean);
+  const plan = readyPlan(prompt, summaryParts.join('，'), [{
     id: nextCommandId(),
     type: 'create_clips_from_ranges',
     payload: {
@@ -215,39 +203,135 @@ function createShortVideoAssemblyPlan(prompt: string, ctx: PlannerContext): AiCo
       targetTrackId: 'track_video_main',
       appendToTimeline: true,
     },
-    reason: '先顺序拼接每个素材的开头片段，生成可继续细调的短视频草案',
+    reason: `按素材区顺序将 ${ranges.length} 个素材完整放入时间线`,
     requiresConfirmation: true,
     createdAt: new Date().toISOString(),
-  }], ['当前只会生成基础串接草案，不会自动卡点、配 BGM 或添加转场；如需更强风格化效果，请再补充节奏、时长或音乐要求。']);
-  addTrace(plan.id, 'planner', `short-video style assembly, ${ranges.length} media ranges`);
+  }], warnings);
+  addTrace(plan.id, 'planner', `material assembly: ${ranges.length} media ranges, audio=${audioCount}`);
+  return plan;
+}
+
+export function createMaterialDraftPlan(prompt: string, ctx: PlannerContext): AiCommandPlan {
+  const visualMediaItems = (ctx.media ?? []).filter((item) => !['audio', 'music', 'bgm', 'subtitle'].includes(item.type));
+  const audioMediaItems = (ctx.media ?? []).filter((item) => ['audio', 'music', 'bgm'].includes(item.type));
+  if (!ctx.hasMedia || visualMediaItems.length === 0) {
+    if (audioMediaItems.length > 0) {
+      return clarification('当前只检测到音频素材，暂不支持直接生成可预览草稿。请先导入视频或图片素材。');
+    }
+    return clarification('请先导入可用素材，再生成草稿。');
+  }
+
+  const ranges = visualMediaItems.map(getTimelineAssemblyRange);
+  const warnings = [
+    '当前会先生成基础预览草稿，方便你直接预览和继续细调。',
+  ];
+  if (audioMediaItems.length > 0) {
+    warnings.push('检测到音频素材。基础草稿默认先拼接可预览的画面素材；如需自动配乐或卡点，请补充”加BGM”。');
+  }
+  const plan = readyPlan(prompt, `根据 ${ranges.length} 个画面素材生成基础预览草稿`, [{
+    id: nextCommandId(),
+    type: 'create_clips_from_ranges',
+    payload: {
+      mediaId: '',
+      ranges,
+      targetTrackId: 'track_video_main',
+      appendToTimeline: true,
+    },
+    reason: `根据导入素材生成可预览草稿`,
+    requiresConfirmation: true,
+    createdAt: new Date().toISOString(),
+  }], warnings);
+  addTrace(plan.id, 'planner', `material draft: visual=${ranges.length}, audio=${audioMediaItems.length}`);
+  return plan;
+}
+
+function isSceneClipPrompt(lower: string): boolean {
+  const mentionsScene = lower.includes('分镜') || lower.includes('镜头');
+  const asksCut = lower.includes('切') || lower.includes('拆') || lower.includes('生成');
+  return mentionsScene && asksCut;
+}
+
+function inferSceneDetailLevel(lower: string): keyof typeof SCENE_DETAIL_PRESETS {
+  if (lower.includes('精细') || lower.includes('细镜头') || lower.includes('细分镜')) return 'fine';
+  if (lower.includes('粗镜头') || lower.includes('粗分镜') || lower.includes('粗略')) return 'coarse';
+  return 'medium';
+}
+
+function createSceneClipPlan(prompt: string, ctx: PlannerContext): AiCommandPlan {
+  const lower = prompt.toLowerCase().trim();
+  const videoItems = (ctx.media ?? []).filter((item) => item.type === 'video');
+  if (!ctx.hasMedia || videoItems.length === 0) return clarification('请先导入可用的视频素材。');
+
+  const targetsAllMedia = lower.includes('所有') || lower.includes('全部') || lower.includes('全素材');
+  const activeVideo = videoItems.find((item) => item.id === ctx.activeMediaId);
+  const selectedMediaIds = targetsAllMedia
+    ? videoItems.map((item) => item.id)
+    : activeVideo
+      ? [activeVideo.id]
+      : videoItems.length === 1
+        ? [videoItems[0].id]
+        : [];
+
+  if (selectedMediaIds.length === 0) {
+    return clarification('请先在素材面板中点击一个视频素材，或说明“所有素材”。');
+  }
+
+  const detailLevel = inferSceneDetailLevel(lower);
+  const preset = SCENE_DETAIL_PRESETS[detailLevel];
+  const plan = readyPlan(prompt, `按${detailLevel === 'fine' ? '精细' : detailLevel === 'coarse' ? '粗' : '中等'}分镜切分 ${selectedMediaIds.length} 个素材`, [{
+    id: nextCommandId(),
+    type: 'create_scene_clips',
+    payload: {
+      mediaIds: selectedMediaIds,
+      targetTrackId: 'track_video_main',
+      appendToTimeline: true,
+      detailLevel,
+      threshold: preset.threshold,
+      minDuration: preset.minDuration,
+    },
+    reason: `按${detailLevel}分镜检测结果生成时间线片段`,
+    requiresConfirmation: true,
+    createdAt: new Date().toISOString(),
+  }], ['分镜检测基于画面变化阈值，生成后建议预览并微调切点。']);
+  addTrace(plan.id, 'planner', `scene clips: detail=${detailLevel}, media=${selectedMediaIds.join(',')}`);
   return plan;
 }
 
 export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandPlan {
   const lower = prompt.toLowerCase().trim();
 
-  if (isShortVideoStylePrompt(lower)) {
-    return createShortVideoAssemblyPlan(prompt, ctx);
+  if (isMaterialDraftPrompt(prompt)) {
+    return createMaterialDraftPlan(prompt, ctx);
   }
 
-  // Media-assembly prompts: put all imported media onto timeline
-  if ((lower.includes('素材') && lower.includes('放到时间线')) || lower.includes('拖到轨道')) {
-    const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
-    if (!ctx.hasMedia || mediaItems.length === 0) return clarification('请先导入可用的视频素材。');
-    const ranges = mediaItems.map((item) => ({
-      mediaId: item.id,
-      sourceIn: 0,
-      sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
-    }));
-    const plan = readyPlan(prompt, `将 ${ranges.length} 个素材片段添加到时间线`, [{
+  if (isMaterialAssemblyPrompt(prompt)) {
+    return createMaterialAssemblyPlan(prompt, ctx);
+  }
+
+  if (isSceneClipPrompt(lower)) {
+    return createSceneClipPlan(prompt, ctx);
+  }
+
+  // Remove silence / cut breaths
+  if (lower.includes('沉默') || lower.includes('气口') || (lower.includes('停顿') && lower.includes('去掉') && !lower.includes('废话'))) {
+    if (!ctx.timeline) return clarification('时间线为空，无法检测沉默片段。');
+    const allClipIds = ctx.timeline.tracks.flatMap((t: any) => t.clips.map((c: any) => c.id));
+    if (allClipIds.length === 0) return clarification('时间线上没有片段。');
+    const plan = readyPlan(prompt, '检测并移除时间线中的沉默片段', [{
       id: nextCommandId(),
-      type: 'create_clips_from_ranges',
-      payload: { mediaId: '', ranges, targetTrackId: 'track_video_main', appendToTimeline: true },
-      reason: `将 ${ranges.length} 个素材片段添加到时间线`,
+      type: 'remove_silence',
+      payload: {
+        clipIds: allClipIds,
+        thresholdDb: -40,
+        minSilenceDuration: 0.3,
+        paddingBefore: 0.05,
+        paddingAfter: 0.05,
+      },
+      reason: '移除沉默和停顿片段',
       requiresConfirmation: true,
       createdAt: new Date().toISOString(),
-    }], []);
-    addTrace(plan.id, 'planner', `media assembly: ${ranges.length} media ranges`);
+    }], ['沉默检测基于音频阈值，可能需要调整参数。']);
+    addTrace(plan.id, 'planner', `remove silence: ${allClipIds.length} clips`);
     return plan;
   }
 
@@ -263,18 +347,6 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
     if (matches.length === 0) return clarification(`没有找到包含"${keyword}"的片段，请换一个关键词。`);
     const plan = createRoughCutPlan(prompt, 'keyword', keyword, matches, true, []);
     addTrace(plan.id, 'planner', `phase4 keyword rough cut "${keyword}", ${matches.length} segments`);
-    return plan;
-  }
-
-  const topicEntry = asksRoughCut ? inferTopic(prompt) : null;
-  if (topicEntry) {
-    if (!ctx.hasMedia) return clarification('请先导入视频素材。');
-    if (allPlannerSegments.length === 0) return clarification('请先转写素材，再按主题生成粗剪。');
-    const [topic, keywords] = topicEntry;
-    const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, keywords));
-    if (matches.length === 0) return clarification(`没有找到"${topic}"相关片段，请尝试更具体的关键词。`);
-    const plan = createRoughCutPlan(prompt, 'topic', topic, matches, true, []);
-    addTrace(plan.id, 'planner', `phase4 topic rough cut "${topic}", ${matches.length} segments`);
     return plan;
   }
 
@@ -296,7 +368,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   }
 
   // "选择包含 X 的句子"
-  const selectMatch = lower.match(/选择包含[「「](.+?)[」」]的句子/) ||
+  const selectMatch = lower.match(/选择包含[「](.+?)[」]的句子/) ||
                       lower.match(/选择包含"(.+?)"的句子/) ||
                       lower.match(/选择包含(.+?)的句子/);
   if (selectMatch) {
@@ -314,6 +386,21 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
       requiresConfirmation: false, createdAt: new Date().toISOString(),
     }], ['需要手动点击"添加到时间线"将选中文本生成片段']);
     addTrace(plan.id, 'planner', `规则匹配: select_by_keyword "${keyword}", 找到 ${matches.length} 条`);
+    return plan;
+  }
+
+  // V0.7: addAllSelected — "把所有素材里选中的文本加入时间线"
+  if (lower.includes('把所有素材里选中的文本加入时间线')) {
+    const segs = ctx.selectedSegments;
+    if (!segs || segs.length === 0) return clarification(`请先在文本区选中要添加的句子。`);
+    const ids = segs.map(s => s.segmentId);
+    const plan = readyPlan(prompt, `将跨素材 ${ids.length} 个选中片段添加到时间线`, [{
+      id: nextCommandId(), type: 'create_clip_from_transcript',
+      payload: { mediaId: '', transcriptSegmentIds: ids, targetTrackId: 'track_video_main', subtitleTrackId: 'track_subtitle_main', appendToTimeline: true, paddingBefore: 0.2, paddingAfter: 0.25 },
+      reason: `将跨素材 ${ids.length} 个选中文本加入时间线`,
+      requiresConfirmation: false, createdAt: new Date().toISOString(),
+    }], []);
+    addTrace(plan.id, 'planner', `v0.7 规则匹配: addAllSelected, ${ids.length} 个片段`);
     return plan;
   }
 
@@ -377,7 +464,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
   }
 
   // "导出 MP4"
-  if (lower.includes('导出 mp4') || lower.includes('导出视频') || lower.includes('导出成片') || lower.includes('生成视频') || lower.includes('做视频')) {
+  if (lower.includes('导出 mp4') || lower.includes('导出mp4') || lower.includes('导出视频') || lower.includes('导出成片') || lower.includes('生成视频') || lower.includes('做视频')) {
     if (!ctx.timeline || ctx.timeline.tracks.flatMap((t: any) => t.clips).length === 0) return clarification(`时间线为空，无法导出。`);
     const plan = readyPlan(prompt, '导出 MP4 成片', [{
       id: nextCommandId(), type: 'export_final_video',
@@ -464,21 +551,6 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
     return plan;
   }
 
-  // V0.7: addAllSelected — "把所有素材里选中的文本加入时间线"
-  if (lower.includes('把所有素材里选中的文本加入时间线')) {
-    const segs = ctx.selectedSegments;
-    if (!segs || segs.length === 0) return clarification(`请先在文本区选中要添加的句子。`);
-    const ids = segs.map(s => s.segmentId);
-    const plan = readyPlan(prompt, `将跨素材 ${ids.length} 个选中片段添加到时间线`, [{
-      id: nextCommandId(), type: 'create_clip_from_transcript',
-      payload: { mediaId: '', transcriptSegmentIds: ids, targetTrackId: 'track_video_main', subtitleTrackId: 'track_subtitle_main', appendToTimeline: true, paddingBefore: 0.2, paddingAfter: 0.25 },
-      reason: `将跨素材 ${ids.length} 个选中文本加入时间线`,
-      requiresConfirmation: false, createdAt: new Date().toISOString(),
-    }], []);
-    addTrace(plan.id, 'planner', `v0.7 规则匹配: addAllSelected, ${ids.length} 个片段`);
-    return plan;
-  }
-
   // V0.7: orderByMedia / orderByTime — sorting commands
   if (lower.includes('按素材顺序生成时间线') || lower.includes('按文本出现顺序生成时间线')) {
     const segs = ctx.selectedSegments;
@@ -504,33 +576,6 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
     return plan;
   }
 
-  if (lower.includes('生成标题') || lower.includes('生成摘要') || lower.includes('标题和摘要')) {
-    if (allPlannerSegments.length === 0) return clarification('请先转写素材或生成粗剪后，再生成标题/摘要建议。');
-    const previewText = allPlannerSegments.slice(0, 6).map((segment) => segment.text).join(' ');
-    const firstTopic = allPlannerSegments.find((segment) => segment.text.length >= 6)?.text.slice(0, 16) || ctx.projectName || '视频';
-    const summary = previewText.length > 80 ? `${previewText.slice(0, 80)}...` : previewText;
-    const plan: AiCommandPlan = {
-      id: nextPlanId(),
-      status: 'ready',
-      userPrompt: prompt,
-      summary: '生成标题和摘要建议',
-      commands: [],
-      warnings: ['标题和摘要只会显示为建议，不会写入项目文件。'],
-      risks: [],
-      requiresConfirmation: false,
-      generatedText: {
-        titles: [
-          `${firstTopic}：快速看懂核心流程`,
-          `新手也能完成的${ctx.projectName || '视频'}剪辑思路`,
-          `3 分钟梳理：${firstTopic}`,
-        ],
-        summary,
-      },
-      createdAt: new Date().toISOString(),
-    };
-    addTrace(plan.id, 'planner', 'phase4 generated title and summary suggestions');
-    return plan;
-  }
 
   // Beat sync / one-click sync
   if (includesAny(lower, BEAT_SYNC_KEYWORDS) || includesAny(lower, BGM_KEYWORDS)) {
@@ -578,57 +623,6 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
     return plan;
   }
 
-  // Auto transition
-  if (includesAny(lower, TRANSITION_KEYWORDS)) {
-    if (!ctx.timeline) return clarification('时间线为空，无法添加转场。');
-    const allClipIds = ctx.timeline.tracks.flatMap((t: any) => t.clips.map((c: any) => c.id));
-    if (allClipIds.length < 2) return clarification('至少需要2个片段才能添加转场。');
-    const plan = readyPlan(prompt, '为片段之间添加转场效果', [{
-      id: nextCommandId(),
-      type: 'auto_transition',
-      payload: {
-        clipIds: allClipIds,
-        transitionType: 'auto',
-        duration: 0.5,
-      },
-      reason: '自动添加转场效果',
-      requiresConfirmation: true,
-      createdAt: new Date().toISOString(),
-    }], ['自动选择的转场效果可能需要手动调整。']);
-    addTrace(plan.id, 'planner', `auto transition: ${allClipIds.length} clips`);
-    return plan;
-  }
-
-  // Style-based planning (抖音风格, 电影感, vlog, etc.)
-  const detectedStyle = Object.entries(STYLE_KEYWORDS).find(([, keywords]) => includesAny(lower, keywords));
-  if (detectedStyle) {
-    const [styleId] = detectedStyle;
-    const hints = STYLE_ACTION_HINTS[styleId] ?? STYLE_ACTION_HINTS.douyin;
-    const mediaItems = (ctx.media ?? []).filter((item) => item.type === 'video');
-    if (!ctx.hasMedia || mediaItems.length === 0) {
-      return clarification('请先导入可用的视频素材，再按风格生成剪辑方案。');
-    }
-    const ranges = mediaItems.map((item) => ({
-      mediaId: item.id,
-      sourceIn: 0,
-      sourceOut: Math.max(1.5, Math.min(item.duration ?? 4, 4)),
-    }));
-    const plan = readyPlan(prompt, hints.summary, [{
-      id: nextCommandId(),
-      type: 'create_clips_from_ranges',
-      payload: {
-        mediaId: '',
-        ranges,
-        targetTrackId: 'track_video_main',
-        appendToTimeline: true,
-      },
-      reason: `风格剪辑: ${styleId}`,
-      requiresConfirmation: true,
-      createdAt: new Date().toISOString(),
-    }], hints.warnings);
-    addTrace(plan.id, 'planner', `style-based plan: ${styleId}, ${ranges.length} media ranges`);
-    return plan;
-  }
 
   // Action-based planning (高光, 精华, 去掉废话, 压缩, etc.)
   const detectedAction = Object.entries(ACTION_KEYWORDS).find(([, keywords]) => includesAny(lower, keywords));
@@ -658,7 +652,7 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
         if (!ctx.hasMedia) return clarification('请先导入视频素材。');
         if (allPlannerSegments.length === 0) return clarification('请先转写素材，再进行压缩。');
         const keyword = quotedText(prompt) || '重点';
-        const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, TOPIC_KEYWORDS.highlight) || segment.text.length >= 15);
+        const matches = allPlannerSegments.filter((segment) => includesAny(segment.text, ['重点', '亮点', '关键', '核心', '推荐', '最好']) || segment.text.length >= 15);
         if (matches.length === 0) return clarification('没有找到可压缩的核心内容。');
         const plan = createRoughCutPlan(prompt, 'keyword', keyword, matches, true, ['压缩模式仅保留较长或关键句子，可能遗漏细节。']);
         addTrace(plan.id, 'planner', `action compress, ${matches.length} segments`);
@@ -688,31 +682,13 @@ export function parseUserPrompt(prompt: string, ctx: PlannerContext): AiCommandP
         addTrace(plan.id, 'planner', `action add_subtitles, ${allPlannerSegments.length} segments`);
         return plan;
       }
-      case 'generate_title': {
-        if (allPlannerSegments.length === 0) return clarification('请先转写素材或生成粗剪后，再生成标题建议。');
-        const previewText = allPlannerSegments.slice(0, 6).map((segment) => segment.text).join(' ');
-        const firstTopic = allPlannerSegments.find((segment) => segment.text.length >= 6)?.text.slice(0, 16) || ctx.projectName || '视频';
-        const summaryText = previewText.length > 80 ? `${previewText.slice(0, 80)}...` : previewText;
-        const plan: AiCommandPlan = {
-          id: nextPlanId(), status: 'ready', userPrompt: prompt, summary: '生成标题建议',
-          commands: [], warnings: ['标题建议仅供参考，不会写入项目文件。'], risks: [],
-          requiresConfirmation: false,
-          generatedText: {
-            titles: [`${firstTopic}：快速看懂核心流程`, `新手也能完成的${ctx.projectName || '视频'}剪辑思路`, `3 分钟梳理：${firstTopic}`],
-            summary: summaryText,
-          },
-          createdAt: new Date().toISOString(),
-        };
-        addTrace(plan.id, 'planner', `action generate_title`);
-        return plan;
-      }
     }
   }
 
   // fallback
   const plan: AiCommandPlan = {
     id: nextPlanId(), status: 'unsupported', userPrompt: prompt, summary: '', commands: [],
-    clarificationMessage: '暂不支持该指令。支持的指令：选择包含XX的句子、添加到时间线/生成片段、删除第N个片段、清空时间线、剪成N秒、导出MP4/视频、导出剪映草稿/生成剪映草稿。建议切换到 LLM 模式以支持更自然的语言。',
+    clarificationMessage: '暂不支持该指令。支持的指令：按分镜切素材、卡点/加BGM、去掉沉默和停顿/去废话、删除第N个片段、清空时间线、剪成N秒、导出MP4/视频、导出剪映草稿。建议切换到 LLM 模式以支持更自然的语言。',
     warnings: [], risks: [], requiresConfirmation: false, createdAt: new Date().toISOString(),
   };
   addTrace(plan.id, 'planner', `无法匹配任何规则: "${prompt}"`);
